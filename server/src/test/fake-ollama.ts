@@ -13,7 +13,15 @@ export type FakeMode =
   | 'tools-calc'
   | 'tools-unknown'
   | 'tools-loop'
-  | 'tools-confirm';
+  | 'tools-confirm'
+  | 'tools-dup'
+  | 'tools-web-cited'
+  | 'tools-web-uncited'
+  | 'tools-web-none'
+  | 'tools-text'
+  | 'tools-text-unknown'
+  | 'tools-text-now'
+  | 'think-ok';
 
 export interface FakeOllama {
   url: string;
@@ -55,6 +63,12 @@ export async function startFakeOllama(): Promise<FakeOllama> {
         chatBodies.push(parsedBody);
         const lastRole = parsedBody.messages?.[parsedBody.messages.length - 1]?.role;
         // Simulacija poziva alata: tools-* modovi.
+        // Bez alata u zahtjevu, model ne može da pozove alat (kao prava Ollama).
+        if (mode.startsWith('tools-') && !Array.isArray((parsedBody as { tools?: unknown }).tools)) {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.end(JSON.stringify({ message: { role: 'assistant', content: 'Nemam alate.' }, done: true, eval_count: 1 }) + '\n');
+          return;
+        }
         if (mode.startsWith('tools-')) {
           const toolCall = (name: string, args: unknown) => {
             res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
@@ -79,6 +93,14 @@ export async function startFakeOllama(): Promise<FakeOllama> {
           if (mode === 'tools-unknown') return lastRole === 'tool' ? text('Nema alata.') : toolCall('nope', {});
           if (mode === 'tools-loop') return toolCall('now', {});
           if (mode === 'tools-confirm') return lastRole === 'tool' ? text('Gotovo.') : toolCall('danger', { note: 'x' });
+          if (mode === 'tools-dup') return toolCall('calc', { expression: '17 * 23' });
+          // Pretraga: prvo poziv web_search, pa odgovor (sa citatom, bez citata, ili priznanje).
+          if (mode === 'tools-web-cited') return lastRole === 'tool' ? text('Inter je pobijedio 2:1 [1].') : toolCall('web_search', { query: 'Inter Serie A' });
+          if (mode === 'tools-web-uncited') return lastRole === 'tool' ? text('Inter je pobijedio 2:1.') : toolCall('web_search', { query: 'Inter Serie A' });
+          if (mode === 'tools-web-none') return lastRole === 'tool' ? text('Nisam pronašao potvrdu u izvorima.') : toolCall('web_search', { query: 'Inter Serie A' });
+          if (mode === 'tools-text') return lastRole === 'tool' ? text('Rezultat je 391.') : text('```json\n{"name":"calc","arguments":{"expression":"17 * 23"}}\n```');
+          if (mode === 'tools-text-unknown') return text('{"name":"rm","arguments":{"path":"/"}}');
+          if (mode === 'tools-text-now') return text('{"name":"now","arguments":{}}');
         }
         if (mode === 'chat-missing') return send(404, { error: "model 'x' not found" });
         if (mode === 'chat-error') return send(500, { error: 'boom' });
@@ -89,6 +111,19 @@ export async function startFakeOllama(): Promise<FakeOllama> {
           req.on('close', () => {
             state.chatAborted += 1;
           });
+          return;
+        }
+        // think-ok: razmišljanje u posebnim chunkovima, zatim odgovor.
+        if (mode === 'think-ok') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.end(
+            [
+              JSON.stringify({ message: { role: 'assistant', content: '', thinking: 'Razmi' }, done: false }),
+              JSON.stringify({ message: { role: 'assistant', content: '', thinking: 'šljam' }, done: false }),
+              JSON.stringify({ message: { role: 'assistant', content: 'Zdravo' }, done: false }),
+              JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, eval_count: 2 }),
+            ].join('\n') + '\n'
+          );
           return;
         }
         // chat-ok (podrazumijevano za streaming): NDJSON s tokenima razdvojenim u chunkove.

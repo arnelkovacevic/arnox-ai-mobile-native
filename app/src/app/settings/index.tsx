@@ -3,7 +3,7 @@
 import { ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getServerUrl } from '@/storage/settings';
+import { getFullName, getNickname, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
 import { useToast } from '@/components/overlays';
 import { Row, RoundHeaderButton, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
@@ -32,6 +32,15 @@ export default function SettingsIndex() {
       />
 
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
+        <Section>
+          <Row
+            label={t('navProfile')}
+            icon="person-circle-outline"
+            value={getFullName() || getNickname() || t('profileEmpty')}
+            onPress={() => router.push('/settings/profile')}
+          />
+        </Section>
+
         <Section>
           <Row
             label={t('serverRow')}

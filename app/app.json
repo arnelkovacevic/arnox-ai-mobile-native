@@ -35,7 +35,13 @@
         }
       ],
       "expo-secure-store",
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Aplikacija koristi fotografije za profilnu sliku."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

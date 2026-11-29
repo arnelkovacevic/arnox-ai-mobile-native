@@ -25,6 +25,12 @@ function tokenize(input: string): Token[] | null {
       i = j;
       continue;
     }
+    // ** je isto što i ^ (stepen).
+    if (ch === '*' && input[i + 1] === '*') {
+      tokens.push({ type: 'op', value: '^' });
+      i += 2;
+      continue;
+    }
     if ('+-*/^'.includes(ch)) {
       tokens.push({ type: 'op', value: ch });
       i++;

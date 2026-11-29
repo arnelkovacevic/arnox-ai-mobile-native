@@ -19,6 +19,8 @@ import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n, type TKey } from '@/i18n';
 import { useActionSheet, useCallWithToast, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
+import { getFullName, getNickname, getProfilePhoto } from '@/storage/settings';
+import { profileInitials } from '@/profile/initials';
 
 const brandMark = require('@/assets/images/logo.png');
 
@@ -45,6 +47,12 @@ export function DrawerContent() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  // Profil se čita pri svakom iscrtavanju (vraćanje sa ekrana Profil osvježava prikaz).
+  const fullNameValue = getFullName();
+  const nicknameValue = getNickname();
+  const profilePhoto = getProfilePhoto();
+  const initials = profileInitials(fullNameValue, nicknameValue);
+  const footerName = fullNameValue || nicknameValue || t('appName');
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<ListedConversation[]>([]);
   const [version, setVersion] = useState(0);
@@ -199,13 +207,19 @@ export function DrawerContent() {
       />
 
       <View style={[styles.footer, { paddingBottom: bottom + 10 }]}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{t('avatarInitials')}</Text>
-        </View>
-        <View style={styles.footerText}>
-          <Text style={styles.footerName}>{t('appName')}</Text>
-          <Text style={styles.footerSub}>{t('serverRow')}</Text>
-        </View>
+        <Pressable style={styles.footerProfile} onPress={() => router.push('/settings/profile')} accessibilityLabel={t('navProfile')}>
+          {profilePhoto ? (
+            <Image source={{ uri: profilePhoto }} style={styles.avatarImg} />
+          ) : (
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{initials}</Text>
+            </View>
+          )}
+          <View style={styles.footerText}>
+            <Text style={styles.footerName} numberOfLines={1}>{footerName}</Text>
+            <Text style={styles.footerSub}>{t('navProfile')}</Text>
+          </View>
+        </Pressable>
         <Pressable style={styles.gear} onPress={() => router.push('/settings')} accessibilityLabel={t('settings')}>
           <Ionicons name="settings-outline" size={22} color={colors.icon} />
         </Pressable>
@@ -342,6 +356,17 @@ function makeStyles(c: Palette) {
       color: '#FFFFFF',
       fontSize: Type.small,
       fontWeight: '700',
+    },
+    avatarImg: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+    },
+    footerProfile: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
     },
     footerText: {
       flex: 1,

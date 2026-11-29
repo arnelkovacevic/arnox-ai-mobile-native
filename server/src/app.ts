@@ -10,8 +10,10 @@ import { API_VERSION, type ServerConfig } from './config.js';
 import { RateLimiter } from './rate-limit.js';
 import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama.js';
 import { validateChatBody, writeComment, writeSse } from './chat.js';
-import { defaultTools, findTool, type Tool } from './tools/registry.js';
+import { defaultTools, findTool, type Tool, type ToolResult } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
+import { answerIsCited, webSystemNote } from './tools/web-note.js';
+import { extractTextCalls } from './tools/text-calls.js';
 
 export interface AppDeps {
   config: ServerConfig;
@@ -23,6 +25,8 @@ export interface AppDeps {
   // Alati (za testove se može zamijeniti). Podrazumijevano: now i calc.
   tools?: Tool[];
   confirms?: ConfirmRegistry;
+  // Sat servera (za testove se može zamijeniti). Datum za uputu o pretrazi dolazi odavde.
+  now?: () => Date;
 }
 
 // Najviše koraka alata po odgovoru.
@@ -89,6 +93,16 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
   });
 }
 
+// Stabilan zapis argumenata (ključevi sortirani) za poređenje istih poziva.
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  if (v !== null && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
 // Argumenti poziva alata mogu stići kao objekat ili kao JSON tekst.
 function normalizeArgs(raw: unknown): Record<string, unknown> {
   if (typeof raw === 'string') {
@@ -111,6 +125,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   const idleTimeoutMs = deps.idleTimeoutMs ?? 120_000;
   const tools = deps.tools ?? defaultTools;
   const confirms = deps.confirms ?? new ConfirmRegistry();
+  const now = deps.now ?? (() => new Date());
   const limiter = new RateLimiter(config.rateLimitPerMinute);
 
   async function handleChat(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<number> {
@@ -144,7 +159,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     const body = check.value;
 
     // Alati se šalju modelu samo ako model to podržava (provjera iz Ollame).
-    const toolsOn = body.tools === true;
+    // Alati koji se smiju slati modelu: registrovani, i u listi enabledTools (ako je poslata).
+    // Nepoznata imena se ignorišu; loguje se samo broj odbačenih.
+    let allowed = tools;
+    if (body.enabledTools !== undefined) {
+      const known = new Set(tools.map((t) => t.name));
+      const dropped = body.enabledTools.filter((n) => !known.has(n)).length;
+      if (dropped > 0) log(`TOOLS ignored ${dropped}`);
+      allowed = tools.filter((t) => body.enabledTools!.includes(t.name));
+    }
+    // Glavni prekidač isključen (tools:false) ili nijedan dozvoljen alat: alati se ne šalju.
+    const toolsOn = body.tools === true && allowed.length > 0;
+    // Pretraga na webu: uputa sa današnjim datumom i pravilom o izvorima (samo kad je alat uključen).
+    const webOn = toolsOn && allowed.some((t) => t.name === 'web_search');
     if (toolsOn) {
       const caps = await ollama.capabilities(body.model).catch(() => [] as string[]);
       if (!caps.includes('tools')) {
@@ -181,12 +208,16 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
 
     const messages: OllamaMessage[] = body.messages.map((m) => ({ role: m.role, content: m.content }));
     if (toolsOn) messages.unshift({ role: 'system', content: TOOL_NOTE });
+    if (webOn) messages.unshift({ role: 'system', content: webSystemNote(now()) });
     const toolSchemas = toolsOn
-      ? tools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
+      ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
       : undefined;
 
     // Jedan krug prema Ollami. Vraća tekst, pozive alata i metrike (ako je odgovor završen).
     async function runStep(): Promise<{ text: string; calls: { name: string; arguments: unknown }[]; done: boolean; meta: Record<string, unknown> | null }> {
+      // Tekst koji počinje sa { ili ` zadržava se dok se ne zna da li je to poziv alata (ne prikazuje se JSON).
+      let held = '';
+      let streaming = !toolsOn;
       armIdle();
       const stream = await ollama.chatStream(
         { model: body.model, messages, options: body.options, think: body.think ?? false, tools: toolSchemas },
@@ -198,10 +229,23 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       for await (const chunk of stream) {
         armIdle();
         if (chunk.error) throw new Error('ollama_error');
+        // Razmišljanje modela (samo tekst za prikaz, nije dio odgovora i ne čuva se na serveru).
+        const thinkingPiece = chunk.message?.thinking;
+        if (thinkingPiece) writeSse(res, 'thinking', { text: thinkingPiece });
         const piece = chunk.message?.content;
         if (piece) {
           text += piece;
-          writeSse(res, 'token', { text: piece });
+          if (streaming) {
+            writeSse(res, 'token', { text: piece });
+          } else {
+            held += piece;
+            const head = held.trimStart();
+            if (head.length > 0 && head[0] !== '{' && head[0] !== '`') {
+              streaming = true;
+              writeSse(res, 'token', { text: held });
+              held = '';
+            }
+          }
         }
         for (const call of chunk.message?.tool_calls ?? []) {
           calls.push({ name: String(call.function?.name ?? ''), arguments: call.function?.arguments });
@@ -209,10 +253,13 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         if (chunk.done) {
           // Samo metrike, bez sadržaja. Trajanja iz Ollame su u nanosekundama.
           const ms = (ns: number | undefined) => (typeof ns === 'number' ? Math.round(ns / 1e6) : null);
+          const textCalls = toolsOn && calls.length === 0 ? extractTextCalls(text, allowed.map((t) => t.name)) : [];
+          if (textCalls.length === 0 && held) writeSse(res, 'token', { text: held });
+          const allCalls = textCalls.length > 0 ? textCalls.map((c) => ({ name: c.name, arguments: c.arguments })) : calls;
           return {
             text,
-            calls,
-            done: calls.length === 0,
+            calls: allCalls,
+            done: allCalls.length === 0,
             meta: {
               model: body.model,
               total_ms: ms(chunk.total_duration) ?? Date.now() - started,
@@ -226,15 +273,26 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           };
         }
       }
-      return { text, calls, done: calls.length === 0, meta: null };
+      const textCalls = toolsOn && calls.length === 0 ? extractTextCalls(text, allowed.map((t) => t.name)) : [];
+      if (textCalls.length === 0 && held) writeSse(res, 'token', { text: held });
+      const allCalls = textCalls.length > 0 ? textCalls.map((c) => ({ name: c.name, arguments: c.arguments })) : calls;
+      return { text, calls: allCalls, done: allCalls.length === 0, meta: null };
     }
+
+    // Duplikati istog poziva (ime + argumenti) u ovom odgovoru.
+    const seenCalls = new Map<string, { repeats: number; result: ToolResult }>();
+    // Izvori se numerišu kroz cijeli odgovor (1, 2, ...), da se ne ponavljaju između poziva alata.
+    let sourceCount = 0;
 
     try {
       let steps = 0;
       for (;;) {
         const step = await runStep();
         if (step.done) {
-          writeSse(res, 'done', step.meta ?? { model: body.model, done_reason: 'stop' });
+          const doneMeta: Record<string, unknown> = step.meta ?? { model: body.model, done_reason: 'stop' };
+          // Provjera odgovora: kad je pretraga uključena, odgovor mora imati izvor ili priznanje.
+          if (webOn) doneMeta.web_check = answerIsCited(step.text, sourceCount) ? 'cited' : 'uncited';
+          writeSse(res, 'done', doneMeta);
           break;
         }
 
@@ -249,10 +307,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           const args = normalizeArgs(call.arguments);
           writeSse(res, 'tool_call', { id, name: call.name, arguments: args });
 
-          const tool = findTool(tools, call.name);
-          let result: { ok: boolean; result?: unknown; error?: string };
+          const tool = findTool(allowed, call.name);
+          let result: ToolResult;
           const startedTool = Date.now();
-          if (!tool) {
+          const key = `${call.name}|${canonicalJson(args)}`;
+          const previous = seenCalls.get(key);
+          if (previous) {
+            // Isti poziv ponovo: ne izvršava se. Model dobija poruku da koristi rezultat ili da odgovori.
+            previous.repeats += 1;
+            result =
+              previous.repeats <= 2
+                ? { ok: false, error: 'duplicate_call: isti poziv je već izvršen; koristi prethodni rezultat i odgovori korisniku.' }
+                : { ok: false, error: 'duplicate_stop: prestani zvati ovaj alat i odgovori korisniku bez njega.' };
+          } else if (!tool) {
             result = { ok: false, error: 'unknown_tool' };
           } else {
             let approved = true;
@@ -264,12 +331,22 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
               result = { ok: false, error: 'rejected' };
             } else {
               try {
-                result = tool.run(args);
+                result = await tool.run(args);
               } catch {
                 result = { ok: false, error: 'tool_failed' };
               }
             }
           }
+          // Pamte se samo uspješni pozivi: neispravan poziv model može da ispravi i ponovi.
+          if (!previous && result.ok) seenCalls.set(key, { repeats: 0, result });
+          // Izvori dobijaju redne brojeve kroz cijeli odgovor; isti brojevi idu i modelu i klijentu.
+          const numbered =
+            result.ok && result.sources
+              ? result.sources.slice(0, 10).map((src) => {
+                  sourceCount += 1;
+                  return { n: sourceCount, title: src.title, url: src.url, domain: src.domain };
+                })
+              : [];
           const duration = Date.now() - startedTool;
           writeSse(res, 'tool_result', {
             id,
@@ -280,10 +357,16 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
             duration_ms: duration,
           });
           log(`TOOL ${call.name} ${result.ok ? 'ok' : 'error'} ${duration}ms`);
+          // Izvori stižu klijentu kao poseban događaj (sa istim brojevima kao u rezultatu za model).
+          if (numbered.length > 0) writeSse(res, 'sources', { tool_id: id, items: numbered });
           messages.push({
             role: 'tool',
             tool_name: call.name,
-            content: JSON.stringify(result.ok ? { ok: true, result: result.result } : { ok: false, error: result.error }),
+            content: JSON.stringify(
+              result.ok
+                ? { ok: true, result: result.result, ...(numbered.length > 0 ? { sources: numbered } : {}) }
+                : { ok: false, error: result.error }
+            ),
           });
         }
 

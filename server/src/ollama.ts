@@ -13,7 +13,7 @@ export interface OllamaToolCall {
 }
 
 export interface OllamaChatChunk {
-  message?: { content?: string; tool_calls?: OllamaToolCall[] };
+  message?: { content?: string; thinking?: string; tool_calls?: OllamaToolCall[] };
   done?: boolean;
   error?: string;
   total_duration?: number;

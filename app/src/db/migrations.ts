@@ -125,6 +125,31 @@ CREATE INDEX idx_tool_events_message ON tool_events (message_id);
 ALTER TABLE conversations ADD COLUMN tools_enabled INTEGER NOT NULL DEFAULT 0 CHECK (tools_enabled IN (0, 1));
 `,
   },
+  {
+    // Isključeni alati po razgovoru (JSON niz imena). Prazno = svi uključeni.
+    version: 8,
+    sql: `
+ALTER TABLE conversations ADD COLUMN tools_off TEXT NOT NULL DEFAULT '[]';
+`,
+  },
+  {
+    // M8 pretraga na webu: način po razgovoru (isključeno, auto, uvijek) i izvori po poruci.
+    version: 9,
+    sql: `
+ALTER TABLE conversations ADD COLUMN web_mode TEXT NOT NULL DEFAULT 'off' CHECK (web_mode IN ('off', 'auto', 'always'));
+
+CREATE TABLE sources (
+  id INTEGER PRIMARY KEY NOT NULL,
+  message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  domain TEXT NOT NULL
+);
+
+CREATE INDEX idx_sources_message ON sources (message_id);
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

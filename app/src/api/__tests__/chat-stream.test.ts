@@ -141,4 +141,16 @@ describe('streamChat (klijent)', () => {
     expect(url).toBe('http://x:1/tool/confirm');
     expect(JSON.parse(init.body)).toEqual({ id: 'abc-1', approve: true });
   });
+
+  it('zahtjev sadrži enabledTools (samo uključeni alati) kad je poslat', async () => {
+    mockFetch.mockResolvedValue(sseResponse(['event: done\ndata: {"model":"m"}\n\n']));
+    await streamChat({
+      ...BASE,
+      tools: true,
+      enabledTools: ['calc'],
+      signal: new AbortController().signal,
+      onToken: () => undefined,
+    });
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).enabledTools).toEqual(['calc']);
+  });
 });

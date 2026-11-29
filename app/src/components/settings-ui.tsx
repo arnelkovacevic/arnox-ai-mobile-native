@@ -143,7 +143,7 @@ export function ToggleRow({
         <Switch
           value={value}
           onValueChange={onChange}
-          trackColor={{ false: colors.surfaceHigh, true: colors.success }}
+          trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
           thumbColor="#FFFFFF"
         />
       </View>

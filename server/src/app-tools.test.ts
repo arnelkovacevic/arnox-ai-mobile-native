@@ -258,3 +258,140 @@ test('potvrda rute traži token', async () => {
     await stop();
   }
 });
+
+test('duplikati: isti poziv se ne izvršava ponovo, petlja staje na limitu', async () => {
+  setMode('tools-dup');
+  await start();
+  try {
+    const events = parseEvents(await (await chat('alfa:1b', { tools: true })).text());
+    const results = events.filter((e) => e.event === 'tool_result');
+    const executed = results.filter((e) => e.data.ok === true);
+    assert.equal(executed.length, 1, 'alat se izvršava samo jednom');
+    const errors = results.filter((e) => e.data.ok === false).map((e) => String(e.data.error));
+    assert.ok(errors.some((e) => e.startsWith('duplicate_call')));
+    assert.ok(errors.some((e) => e.startsWith('duplicate_stop')));
+    assert.equal(events.at(-1)?.data.code, 'tool_limit');
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('tekstualni poziv: JSON u ```json bloku se izvršava, a JSON se ne prikazuje u odgovoru', async () => {
+  setMode('tools-text');
+  await start();
+  try {
+    const events = parseEvents(await (await chat('alfa:1b', { tools: true })).text());
+    const call = events.find((e) => e.event === 'tool_call');
+    assert.equal(call?.data.name, 'calc');
+    const result = events.find((e) => e.event === 'tool_result');
+    assert.equal(result?.data.ok, true);
+    const shown = events.filter((e) => e.event === 'token').map((e) => String(e.data.text)).join('');
+    assert.equal(shown, 'Rezultat je 391.');
+    assert.ok(!shown.includes('"name"'));
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('tekstualni poziv za NEREGISTROVAN alat se ne izvršava (tekst ostaje kakav jest)', async () => {
+  setMode('tools-text-unknown');
+  await start();
+  try {
+    const events = parseEvents(await (await chat('alfa:1b', { tools: true })).text());
+    assert.ok(!events.some((e) => e.event === 'tool_call'));
+    const shown = events.filter((e) => e.event === 'token').map((e) => String(e.data.text)).join('');
+    assert.equal(shown, '{"name":"rm","arguments":{"path":"/"}}');
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+function sentToolNames(body: unknown): string[] | undefined {
+  const tools = (body as { tools?: { function: { name: string } }[] }).tools;
+  return tools?.map((t) => t.function.name);
+}
+
+test('enabledTools: modelu se šalju samo alati iz liste', async () => {
+  setMode('tools-calc');
+  await start();
+  try {
+    const before = fake.chatBodies.length;
+    await (await chat('alfa:1b', { tools: true, enabledTools: ['calc'] })).text();
+    assert.deepEqual(sentToolNames(fake.chatBodies[before]), ['calc']);
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('enabledTools: nepoznato ime se ignoriše i loguje samo broj odbačenih', async () => {
+  setMode('tools-calc');
+  await start();
+  try {
+    const before = fake.chatBodies.length;
+    await (await chat('alfa:1b', { tools: true, enabledTools: ['calc', 'evil_tool'] })).text();
+    assert.deepEqual(sentToolNames(fake.chatBodies[before]), ['calc']);
+    assert.ok(logs.some((l) => l === 'TOOLS ignored 1'));
+    assert.ok(!logs.join('\n').includes('evil_tool'));
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('enabledTools: isključen glavni prekidač (tools:false) ne šalje alate ni uz listu', async () => {
+  setMode('tools-calc');
+  await start();
+  try {
+    const before = fake.chatBodies.length;
+    await (await chat('alfa:1b', { tools: false, enabledTools: ['calc'] })).text();
+    assert.equal(sentToolNames(fake.chatBodies[before]), undefined);
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('enabledTools: prazna lista znači da se nijedan alat ne šalje', async () => {
+  setMode('tools-calc');
+  await start();
+  try {
+    const before = fake.chatBodies.length;
+    const events = parseEvents(await (await chat('alfa:1b', { tools: true, enabledTools: [] })).text());
+    assert.equal(sentToolNames(fake.chatBodies[before]), undefined);
+    assert.ok(!events.some((e) => e.event === 'tool_call'));
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('enabledTools: parser ne izvršava alat koji nije u listi (ni iz teksta)', async () => {
+  setMode('tools-text-now');
+  await start();
+  try {
+    const events = parseEvents(await (await chat('alfa:1b', { tools: true, enabledTools: ['calc'] })).text());
+    assert.ok(!events.some((e) => e.event === 'tool_call'), 'now nije u listi, ne smije se izvršiti');
+    const shown = events.filter((e) => e.event === 'token').map((e) => String(e.data.text)).join('');
+    assert.equal(shown, '{"name":"now","arguments":{}}');
+  } finally {
+    await stop();
+    setMode('ok');
+  }
+});
+
+test('enabledTools: loš oblik liste se odbija (400 invalid_request)', async () => {
+  await start();
+  try {
+    const bad = await chat('alfa:1b', { tools: true, enabledTools: ['Računanje!'] });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).field, 'enabledTools');
+    const notArray = await chat('alfa:1b', { tools: true, enabledTools: 'calc' });
+    assert.equal(notArray.status, 400);
+  } finally {
+    await stop();
+  }
+});

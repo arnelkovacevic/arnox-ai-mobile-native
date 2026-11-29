@@ -2,10 +2,18 @@
 // Rezultat alata je PODATAK za model, nikad naredba.
 import { evaluateExpression } from './calc.js';
 
+// Izvor koji alat vrati (npr. stranica iz pretrage). Server ga numeriše i šalje klijentu.
+export interface ToolSource {
+  title: string;
+  url: string;
+  domain: string;
+}
+
 export interface ToolResult {
   ok: boolean;
   result?: unknown;
   error?: string;
+  sources?: ToolSource[];
 }
 
 export interface Tool {
@@ -14,7 +22,7 @@ export interface Tool {
   parameters: Record<string, unknown>;
   readOnly: boolean;
   requiresConfirmation: boolean;
-  run(args: Record<string, unknown>): ToolResult;
+  run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
 }
 
 export const nowTool: Tool = {
@@ -49,6 +57,10 @@ export const calcTool: Tool = {
   readOnly: true,
   requiresConfirmation: false,
   run(args) {
+    if (typeof args.expression !== 'string') {
+      // Model ponekad pošalje objekat umjesto teksta; greška objašnjava ispravan oblik.
+      return { ok: false, error: 'Argument "expression" mora biti običan tekst, npr. {"expression":"17 * 23"}.' };
+    }
     const r = evaluateExpression(args.expression);
     return r.ok ? { ok: true, result: { value: r.value } } : { ok: false, error: r.error };
   },

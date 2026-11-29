@@ -6,15 +6,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import type { ToolView } from '@/utils/interfaces';
+import type { SourceRow } from '@/db/conversations';
 import { useTheme } from '@/theme/theme';
 
-export function ToolCard({ tool }: { tool: ToolView }) {
+export function ToolCard({ tool, sources }: { tool: ToolView; sources?: SourceRow[] }) {
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [open, setOpen] = useState(false);
   const isError = tool.status === 'error';
   const running = tool.status === 'running';
+  // Pretraga na webu: broj izvora i lista su uvijek vidljivi (ne skrivaju se iza sklapanja).
+  const isWeb = tool.name === 'web_search';
+  const showSources = isWeb && sources !== undefined && sources.length > 0;
 
   return (
     <View style={[styles.card, isError && styles.cardError]}>
@@ -29,10 +33,30 @@ export function ToolCard({ tool }: { tool: ToolView }) {
             <Text style={styles.meta}>{t('toolRunning')}</Text>
           </View>
         ) : (
-          <Text style={styles.meta}>{tool.durationMs !== null ? `${tool.durationMs} ms` : ''}</Text>
+          <Text style={styles.meta}>
+            {showSources ? t('webCount', { count: String(sources.length) }) : tool.durationMs !== null ? `${tool.durationMs} ms` : ''}
+          </Text>
         )}
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
       </Pressable>
+
+      {showSources ? (
+        <View style={styles.sourceList}>
+          {sources.map((src) => (
+            <View key={`${src.n}-${src.url}`} style={styles.sourceRow}>
+              <Text style={styles.sourceNum}>{src.n}</Text>
+              <View style={styles.sourceText}>
+                <Text style={styles.sourceTitle} numberOfLines={1}>
+                  {src.title}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {src.domain}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {open ? (
         <View style={styles.body}>
@@ -107,6 +131,29 @@ function makeStyles(c: Palette) {
       color: c.textSecondary,
       fontSize: Type.small,
       marginTop: 4,
+    },
+    sourceList: {
+      paddingHorizontal: 12,
+      paddingBottom: 10,
+      gap: 6,
+    },
+    sourceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    sourceNum: {
+      color: c.accent,
+      fontSize: Type.small,
+      fontWeight: '700',
+      minWidth: 16,
+    },
+    sourceText: {
+      flex: 1,
+    },
+    sourceTitle: {
+      color: c.text,
+      fontSize: Type.small,
     },
     code: {
       fontFamily: 'Menlo',

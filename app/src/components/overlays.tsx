@@ -2,6 +2,7 @@
 // Zamjenjuju Alert.alert / Alert.prompt i zeego menije.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { BlurView } from 'expo-blur';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
 import { getFlag } from '@/storage/settings';
@@ -137,6 +138,7 @@ export function AppOverlays({ children }: { children: ReactNode }) {
             <Pressable
               style={styles.backdrop}
               onPress={() => closeDialog(dialog?.kind === 'prompt' ? null : false)}>
+              <BlurView intensity={35} tint={colors.bg === '#000000' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
               <Pressable style={styles.dialog} onPress={() => {}}>
                 {dialog && (
                   <>

@@ -2,6 +2,10 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
+import { defaultTools } from './tools/registry.js';
+import { createWebSearchTool } from './tools/web-search.js';
+import { duckDuckGo } from './tools/search.js';
+import { realNet } from './tools/web-fetch.js';
 import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 
@@ -23,10 +27,17 @@ if (!isLoopback) {
   console.warn(`UPOZORENJE: server sluša na ${config.host}, ne na loopback. Provjeri da je to namjerno.`);
 }
 
+// Alati: vrijeme, računanje i pretraga na webu (web_search: samo uz potvrdu korisnika).
+const tools = [
+  ...defaultTools,
+  createWebSearchTool({ net: realNet, provider: duckDuckGo, log: (line) => console.log(line) }),
+];
+
 const app = createApp({
   config,
   ollama: createOllamaClient(),
   log: (line) => console.log(line),
+  tools,
 });
 
 const server = createServer(app);

@@ -131,3 +131,45 @@ export function setModel(name: string): void {
   cache.set(KEY_MODEL, clean);
   persist(KEY_MODEL, clean);
 }
+
+// Profil: puno ime i putanja do lokalne fotografije (sve se čuva samo na uređaju).
+export function getFullName(): string {
+  return cache.get('profile.fullName') ?? '';
+}
+
+export function setFullName(name: string): void {
+  const clean = name.trim().slice(0, 80);
+  if (!clean) {
+    cache.delete('profile.fullName');
+    persist('profile.fullName', null);
+    return;
+  }
+  cache.set('profile.fullName', clean);
+  persist('profile.fullName', clean);
+}
+
+export function getProfilePhoto(): string | null {
+  return cache.get('profile.photo') ?? null;
+}
+
+export function setProfilePhoto(path: string | null): void {
+  if (!path) {
+    cache.delete('profile.photo');
+    persist('profile.photo', null);
+    return;
+  }
+  cache.set('profile.photo', path);
+  persist('profile.photo', path);
+}
+
+// Boja naglaska (jedan od pet izbora iz src/theme/accents.ts).
+export function getAccentId(): 'blue' | 'purple' | 'red' | 'green' | 'orange' {
+  const raw = cache.get('appearance.accent');
+  return raw === 'purple' || raw === 'red' || raw === 'green' || raw === 'orange' ? raw : 'blue';
+}
+
+export function setAccentId(id: 'blue' | 'purple' | 'red' | 'green' | 'orange'): void {
+  cache.set('appearance.accent', id);
+  persist('appearance.accent', id);
+}
+

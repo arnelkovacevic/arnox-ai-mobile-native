@@ -19,6 +19,8 @@ export interface ConversationRow {
   systemPrompt: string;
   thinking: boolean;
   toolsEnabled: boolean;
+  toolsOff: string[];
+  webMode: WebMode;
   updatedAt: number;
 }
 
@@ -40,6 +42,8 @@ export interface MessageMeta {
   firstTokenMs?: number | null;
   doneReason?: string;
   finishedAt?: number;
+  // Provjera odgovora kad je pretraga bila uključena (null: nije provjeravano).
+  webCheck?: 'cited' | 'uncited' | null;
 }
 
 export interface StoredMessage {
@@ -51,6 +55,16 @@ export interface StoredMessage {
 }
 
 export const MAX_SYSTEM_PROMPT = 2000;
+
+// Ispravan niz imena alata; neispravan zapis se tretira kao prazan (svi uključeni).
+export function parseToolsOff(raw: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 // Escapuje LIKE džokere da korisnikov unos "%" ili "_" bude običan tekst.
 export function likePattern(query: string): string {
@@ -76,9 +90,11 @@ export async function getConversation(db: DbQuery, id: number): Promise<Conversa
     system_prompt: string;
     thinking: number;
     tools_enabled: number;
+    tools_off: string;
+    web_mode: string;
     updated_at: number;
   }>(
-    'SELECT id, title, model, pinned, title_custom, system_prompt, thinking, tools_enabled, updated_at FROM conversations WHERE id = ?',
+    'SELECT id, title, model, pinned, title_custom, system_prompt, thinking, tools_enabled, tools_off, web_mode, updated_at FROM conversations WHERE id = ?',
     id
   );
   const r = rows[0];
@@ -92,6 +108,8 @@ export async function getConversation(db: DbQuery, id: number): Promise<Conversa
     systemPrompt: r.system_prompt,
     thinking: r.thinking === 1,
     toolsEnabled: r.tools_enabled === 1,
+    toolsOff: parseToolsOff(r.tools_off),
+    webMode: parseWebMode(r.web_mode),
     updatedAt: r.updated_at,
   };
 }
@@ -288,4 +306,60 @@ export async function listToolEventsByConversation(
     out.set(r.message_id, list);
   }
   return out;
+}
+
+// Lista isključenih alata za razgovor (prazna = svi uključeni).
+// Pretraga na webu po razgovoru. "off" je zadano; "auto" = model odlučuje; "always" = uputa da pretraži.
+export type WebMode = 'off' | 'auto' | 'always';
+
+export function parseWebMode(raw: string | null | undefined): WebMode {
+  return raw === 'auto' || raw === 'always' ? raw : 'off';
+}
+
+export async function setConversationWebMode(db: DbQuery, id: number, mode: WebMode): Promise<void> {
+  await db.runAsync('UPDATE conversations SET web_mode = ? WHERE id = ?', parseWebMode(mode), id);
+}
+
+// Izvor odgovora (pretraga ili pročitana stranica). n je redni broj u odgovoru.
+export interface SourceRow {
+  n: number;
+  title: string;
+  url: string;
+  domain: string;
+}
+
+export async function addSources(db: DbQuery, messageId: number, items: SourceRow[]): Promise<void> {
+  for (const it of items) {
+    await db.runAsync(
+      'INSERT INTO sources (message_id, n, title, url, domain) VALUES (?, ?, ?, ?, ?)',
+      messageId,
+      it.n,
+      it.title,
+      it.url,
+      it.domain
+    );
+  }
+}
+
+// Izvori za sve poruke razgovora, grupisani po ID-u poruke.
+export async function listSourcesByConversation(db: DbQuery, conversationId: number): Promise<Map<number, SourceRow[]>> {
+  const rows = await db.getAllAsync<{ message_id: number; n: number; title: string; url: string; domain: string }>(
+    `SELECT s.message_id, s.n, s.title, s.url, s.domain
+       FROM sources s JOIN messages m ON m.id = s.message_id
+      WHERE m.conversation_id = ?
+      ORDER BY s.id ASC`,
+    conversationId
+  );
+  const out = new Map<number, SourceRow[]>();
+  for (const r of rows) {
+    const list = out.get(r.message_id) ?? [];
+    list.push({ n: r.n, title: r.title, url: r.url, domain: r.domain });
+    out.set(r.message_id, list);
+  }
+  return out;
+}
+
+export async function setToolsOff(db: DbQuery, id: number, names: string[]): Promise<void> {
+  const clean = [...new Set(names.filter((n) => typeof n === 'string' && /^[a-z_]{1,40}$/.test(n)))];
+  await db.runAsync('UPDATE conversations SET tools_off = ? WHERE id = ?', JSON.stringify(clean), id);
 }

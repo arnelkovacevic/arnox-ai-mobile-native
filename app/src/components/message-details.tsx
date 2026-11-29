@@ -2,6 +2,7 @@
 // Nije native modal: iscrtava se unutar ekrana da ostane iznad sadržaja.
 import { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { BlurView } from 'expo-blur';
 import type { MessageMeta } from '@/db/conversations';
 import { formatSeconds, formatSpeed, tokensPerSecond } from '@/chat/metrics';
 import { Radius, Type, type Palette } from '@/constants/tokens';
@@ -38,7 +39,9 @@ export function MessageDetails({ meta, onClose }: Props) {
 
   return (
     <View style={styles.overlay}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('cancel')} />
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel={t('cancel')}>
+        <BlurView intensity={35} tint={colors.bg === '#000000' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+      </Pressable>
       <View style={styles.panel}>
         {when ? <Text style={styles.when}>{when}</Text> : null}
         <Line label={t('dPromptEval')} value={formatSeconds(meta.promptEvalMs) ?? na} styles={styles} />

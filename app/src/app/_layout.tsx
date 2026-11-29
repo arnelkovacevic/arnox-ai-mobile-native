@@ -2,10 +2,22 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Platform } from 'react-native';
+
 import { DATABASE_NAME, SQLiteProvider, onDatabaseInit } from '@/db';
 import { AppOverlays } from '@/components/overlays';
 import { ThemeProvider, useTheme } from '@/theme/theme';
 import { I18nProvider, useI18n } from '@/i18n';
+
+// Web: SQLite (wa-sqlite) traži izolovan kontekst (COOP/COEP). Razvojni server ih ne šalje na korijenskoj
+// stranici "/", a šalje ih na ostalim rutama. Zato se korisnik jednom preusmjeri na /new.
+// Zaštita od petlje: preusmjeravanje se radi samo jednom po tabu.
+if (Platform.OS === 'web' && typeof window !== 'undefined' && !window.crossOriginIsolated) {
+  if (window.location.pathname === '/' && !window.sessionStorage.getItem('arnox-isolation-redirect')) {
+    window.sessionStorage.setItem('arnox-isolation-redirect', '1');
+    window.location.replace('/new');
+  }
+}
 
 function ThemedStack() {
   const { scheme, colors } = useTheme();

@@ -2,7 +2,7 @@
 // i nudi: regeneraciju zadnjeg odgovora, uređivanje korisničke poruke, izbor modela i sistemski prompt
 // po razgovoru. Stop prekida zahtjev. Greške idu preko onNotice (Toast), nikad Alert.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChatError, respondToolConfirm, streamChat, type ChatTurn, type DoneMeta, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
+import { ChatError, respondToolConfirm, streamChat, type ChatTurn, type DoneMeta, type SourceItem, type SourcesEvent, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
 import { useSQLiteContext } from '@/db';
 import {
   addMessage,
@@ -15,10 +15,17 @@ import {
   makeTitle,
   renameConversation,
   addToolEvents,
+  addSources,
   listToolEventsByConversation,
+  listSourcesByConversation,
+  setConversationWebMode,
   setConversationModel,
+  type WebMode,
+  type MessageMeta,
+
   setConversationThinking,
   setToolsEnabled,
+  setToolsOff,
   setSystemPrompt,
   updateMessageContent,
 } from '@/db/conversations';
@@ -28,9 +35,9 @@ import { getModel, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
 import type { Message, ToolView } from '@/utils/interfaces';
 import { errorKeyFor } from './history';
-import type { MessageMeta } from '@/db/conversations';
 import { buildRequestMessages, editTarget, estimateTokens, regenerateTarget, type PlainMessage } from './plan';
 import { hapticDone, hapticStop } from '@/platform/feedback';
+import { buildToolRequest, defaultMasterOn, webNote } from './tools-state';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -55,7 +62,10 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const [supportsThinking, setSupportsThinking] = useState(false);
   const [toolsEnabled, setToolsEnabledState] = useState(false);
   const [supportsTools, setSupportsTools] = useState(false);
+  const [toolsOff, setToolsOffState] = useState<string[]>([]);
   const [liveTools, setLiveTools] = useState<ToolView[]>([]);
+  const [thinkText, setThinkText] = useState('');
+  const [webMode, setWebModeState] = useState<WebMode>('off');
 
   const chatIdRef = useRef<number | null>(chatId);
   const modelRef = useRef<string>(model);
@@ -66,6 +76,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const thinkingRef = useRef(false);
   const supportsRef = useRef(false);
   const toolsRef = useRef(false);
+  const toolsOffRef = useRef<string[]>([]);
+  const webRef = useRef<WebMode>('off');
   const supportsToolsRef = useRef(false);
   const confirmRef = useRef(onConfirmRequest);
   useEffect(() => {
@@ -94,6 +106,11 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     setSupportsThinking(thinkingOk);
     supportsToolsRef.current = toolsOk;
     setSupportsTools(toolsOk);
+    // Novi razgovor: glavni prekidač prati podršku modela (uključen samo ako model podržava alate).
+    if (chatIdRef.current === null) {
+      toolsRef.current = defaultMasterOn(toolsOk);
+      setToolsEnabledState(toolsRef.current);
+    }
   }, []);
 
   // Učitavanje razgovora i poruka pri promjeni razgovora.
@@ -116,12 +133,18 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         setThinkingState(thinkingRef.current);
         toolsRef.current = conv?.toolsEnabled ?? false;
         setToolsEnabledState(toolsRef.current);
+        toolsOffRef.current = conv?.toolsOff ?? [];
+        setToolsOffState(toolsOffRef.current);
+        webRef.current = conv?.webMode ?? 'off';
+        setWebModeState(webRef.current);
         void refreshCaps(convModel);
         const toolMap = await listToolEventsByConversation(db, chatId);
+        const sourceMap = await listSourcesByConversation(db, chatId);
         if (cancelled) return;
         setMessages(
           rows.map((r) => ({
             ...r,
+            sources: r.id !== undefined ? sourceMap.get(r.id) : undefined,
             tools: (toolMap.get(r.id ?? -1) ?? []).map((e) => ({
               callId: e.callId,
               name: e.name,
@@ -169,22 +192,32 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       const controller = new AbortController();
       abortRef.current = controller;
       setStreamText('');
+      setThinkText('');
       setPhaseBoth('thinking');
+      let thinkAcc = '';
 
       const started = Date.now();
       let collected: ToolView[] = [];
+      let sources: SourceItem[] = [];
       let firstAt: number | null = null;
       let partial = '';
       let outcome: 'done' | 'aborted' | 'error' = 'done';
       let doneMeta: DoneMeta | undefined;
       try {
+        const note = webNote(toolsRef.current, supportsToolsRef.current, webRef.current);
         const result = await streamChat({
           serverUrl,
           token,
           model: modelRef.current,
-          messages: requestMessages,
+          // Pretraga "uvijek" dodaje kratku uputu modelu (samo kad je pretraga aktivna).
+          messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
           think: thinkingRef.current && supportsRef.current,
-          tools: toolsRef.current && supportsToolsRef.current,
+          // Alati: glavni prekidač + lista uključenih alata (pretraga se šalje samo ako nije isključena).
+          ...buildToolRequest(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, webRef.current),
+          onThinking: (piece) => {
+            thinkAcc += piece;
+            setThinkText(thinkAcc);
+          },
           onToolCall: (ev: ToolCallEvent) => {
             collected = [...collected, { callId: ev.id, name: ev.name, args: JSON.stringify(ev.arguments ?? {}), result: null, error: null, durationMs: null, status: 'running' }];
             setLiveTools(collected);
@@ -202,6 +235,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
                 : t
             );
             setLiveTools(collected);
+          },
+          onSources: (ev: SourcesEvent) => {
+            sources = [...sources, ...ev.items.map(({ n, title, url, domain }: SourceItem) => ({ n, title, url, domain }))];
           },
           onConfirmRequired: (ev: ToolCallEvent) => {
             const ask = confirmRef.current;
@@ -241,8 +277,10 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
               firstTokenMs: firstAt === null ? null : firstAt - started,
               doneReason: outcome === 'aborted' ? 'aborted' : (doneMeta?.done_reason ?? 'stop'),
               finishedAt: Date.now(),
+              webCheck: doneMeta?.web_check ?? null,
             };
             const botId = await addMessage(db, convId, 'bot', partial, meta);
+            if (sources.length > 0) await addSources(db, botId, sources);
             if (collected.length > 0) {
               await addToolEvents(
                 db,
@@ -258,12 +296,16 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
                 }))
               );
             }
-            setMessages((prev) => [...prev, { id: botId, role: 'bot', content: partial, meta, tools: collected }]);
+            setMessages((prev) => [
+              ...prev,
+              { id: botId, role: 'bot', content: partial, meta, tools: collected, reasoning: thinkAcc || undefined, sources: sources.length > 0 ? sources : undefined },
+            ]);
           } catch {
             onNotice(t('errorGeneric'), 'error');
           }
         }
         setStreamText('');
+        setThinkText('');
         setLiveTools([]);
         abortRef.current = null;
         setPhaseBoth('idle');
@@ -294,6 +336,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
           id = await createConversation(db, text, modelRef.current);
           setTitle(makeTitle(text));
           if (systemRef.current) await setSystemPrompt(db, id, systemRef.current);
+          await setToolsEnabled(db, id, toolsRef.current).catch(() => undefined);
+          await setToolsOff(db, id, toolsOffRef.current).catch(() => undefined);
+          await setConversationWebMode(db, id, webRef.current).catch(() => undefined);
           setModelState(modelRef.current);
         }
         userId = await addMessage(db, id, 'user', text);
@@ -364,12 +409,35 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   );
 
   // Alati uključeni/isključeni za ovaj razgovor (samo ako model podržava).
+  // Pojedinačni alat uključen/isključen za ovaj razgovor.
+  const setToolOn = useCallback(
+    async (key: string, on: boolean) => {
+      const next = on ? toolsOffRef.current.filter((k) => k !== key) : [...new Set([...toolsOffRef.current, key])];
+      toolsOffRef.current = next;
+      setToolsOffState(next);
+      const id = chatIdRef.current;
+      if (id !== null) await setToolsOff(db, id, next).catch(() => undefined);
+    },
+    [db]
+  );
+
   const setTools = useCallback(
     async (on: boolean) => {
       toolsRef.current = on;
       setToolsEnabledState(on);
       const id = chatIdRef.current;
       if (id !== null) await setToolsEnabled(db, id, on).catch(() => undefined);
+    },
+    [db]
+  );
+
+  // Pretraga na webu: isključeno / auto / uvijek (za ovaj razgovor).
+  const setWebMode = useCallback(
+    async (mode: WebMode) => {
+      webRef.current = mode;
+      setWebModeState(mode);
+      const id = chatIdRef.current;
+      if (id !== null) await setConversationWebMode(db, id, mode).catch(() => undefined);
     },
     [db]
   );
@@ -456,8 +524,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     setThinking,
     toolsEnabled,
     supportsTools,
+    toolsOff,
+    setToolOn,
     setTools,
+    webMode,
+    setWebMode,
     liveTools,
+    thinkText,
     messages,
     phase,
     streamText,

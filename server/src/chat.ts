@@ -17,6 +17,7 @@ export interface ChatBody {
   messages: { role: ChatRole; content: string }[];
   options?: { temperature?: number };
   tools?: boolean;
+  enabledTools?: string[];
   // Razmišljanje modela (thinking). Zadano isključeno: inače sadržaj stiže tek nakon dugog razmišljanja.
   think?: boolean;
 }
@@ -24,7 +25,10 @@ export interface ChatBody {
 export type ValidationResult = { ok: true; value: ChatBody } | { ok: false; field: string; reason: string };
 
 const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
-const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools']);
+const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools', 'enabledTools']);
+
+export const MAX_ENABLED_TOOLS = 20;
+const TOOL_NAME_PATTERN = /^[a-z_]{1,40}$/;
 
 function fail(field: string, reason: string): ValidationResult {
   return { ok: false, field, reason };
@@ -101,7 +105,22 @@ export function validateChatBody(raw: unknown): ValidationResult {
     tools = body.tools;
   }
 
-  return { ok: true, value: { model, messages: cleaned, options, think, tools } };
+  // enabledTools: lista imena. Nepoznata imena se NE odbijaju (ignorišu se u handleru).
+  let enabledTools: string[] | undefined;
+  if (body.enabledTools !== undefined) {
+    const list = body.enabledTools;
+    if (!Array.isArray(list) || list.length > MAX_ENABLED_TOOLS) {
+      return fail('enabledTools', `Polje enabledTools mora biti niz od najviše ${MAX_ENABLED_TOOLS} imena.`);
+    }
+    for (const name of list) {
+      if (typeof name !== 'string' || !TOOL_NAME_PATTERN.test(name)) {
+        return fail('enabledTools', 'Ime alata mora biti tekst od malih slova i _ (do 40 znakova).');
+      }
+    }
+    enabledTools = list as string[];
+  }
+
+  return { ok: true, value: { model, messages: cleaned, options, think, tools, enabledTools } };
 }
 
 // Jedan SSE događaj. Podaci su JSON (jedan red), pa višelinijski tekst nema problema.

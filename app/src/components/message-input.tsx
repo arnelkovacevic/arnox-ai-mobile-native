@@ -1,7 +1,10 @@
-// Polje za unos u obliku pilule. Kontrolisano iz ekrana (može se puniti prijedlozima i uređivanjem).
-// Dok odgovor traje: desno je dugme Stop. Glas je prikazan ali nije aktivan do M9. Prilozi nisu u M5.
-import { useEffect, useMemo, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+// Unos u dva stanja (kao na slikama 8 i 9):
+// - nefokusiran: jedna pilula: "+" lijevo, tekst, mikrofon i dugme desno;
+// - fokusiran (ili ima teksta): kartica: tekst gore, dole "+", naziv modela, mikrofon i slanje.
+// "+" otvara modal za dodavanje (slika 10). Glas i prilozi su prikazani, a još nisu aktivni.
+// TextInput ostaje na istoj poziciji u stablu u oba stanja, pa tastatura ne nestaje.
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View, Text } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,31 +20,50 @@ interface Props {
   busy?: boolean;
   editing?: boolean;
   onCancelEdit?: () => void;
+  model: string;
+  onPlus: () => void;
+  onModel: () => void;
 }
 
-export function MessageInput({ value, onChangeText, onSend, onStop, busy = false, editing = false, onCancelEdit }: Props) {
+export function MessageInput({
+  value,
+  onChangeText,
+  onSend,
+  onStop,
+  busy = false,
+  editing = false,
+  onCancelEdit,
+  model,
+  onPlus,
+  onModel,
+}: Props) {
   const { bottom } = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [focused, setFocused] = useState(false);
   const hasText = value.trim().length > 0;
+  const expanded = focused || hasText || editing;
 
-  // Kad je tastatura otvorena, donji razmak je mali (unos ide tačno iznad tastature).
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+  const sendButton = busy ? (
+    <Pressable style={styles.sendButton} onPress={onStop} accessibilityLabel={t('chatStop')}>
+      <Ionicons name="stop" size={16} color={colors.accentText} />
+    </Pressable>
+  ) : hasText ? (
+    <Pressable style={styles.sendButton} onPress={onSend} accessibilityLabel={t('send')}>
+      <Ionicons name="arrow-up" size={18} color={colors.accentText} />
+    </Pressable>
+  ) : (
+    <Pressable disabled style={[styles.sendButton, styles.disabled]} accessibilityLabel={t('voiceSoon')}>
+      <Ionicons name="pulse" size={18} color={colors.accentText} />
+    </Pressable>
+  );
 
   return (
     <BlurView
       intensity={60}
       tint={scheme === 'dark' ? 'dark' : 'light'}
-      style={{ paddingBottom: keyboardOpen ? 8 : bottom + 8, paddingTop: 8 }}>
+      style={{ paddingBottom: focused ? 8 : bottom + 8, paddingTop: 8 }}>
       {editing ? (
         <View style={styles.editRow}>
           <Text style={styles.editText}>{t('editingHint')}</Text>
@@ -50,38 +72,52 @@ export function MessageInput({ value, onChangeText, onSend, onStop, busy = false
           </Pressable>
         </View>
       ) : null}
-      <View style={styles.pill}>
-        <Pressable style={styles.plus} disabled accessibilityLabel={t('voiceSoon')}>
-          <Ionicons name="add" size={22} color={colors.textSecondary} />
-        </Pressable>
 
-        <TextInput
-          placeholder={t('messagePlaceholder')}
-          placeholderTextColor={colors.textSecondary}
-          style={styles.input}
-          value={value}
-          onChangeText={onChangeText}
-          multiline
-        />
+      <View style={[styles.box, expanded && styles.boxExpanded]}>
+        <View style={styles.topRow}>
+          {!expanded ? (
+            <Pressable style={styles.plus} onPressIn={onPlus} accessibilityLabel={t('plusTitle')}>
+              <Ionicons name="add" size={22} color={colors.icon} />
+            </Pressable>
+          ) : null}
 
-        {busy ? (
-          <Pressable style={styles.sendButton} onPress={onStop} accessibilityLabel={t('chatStop')}>
-            <Ionicons name="stop" size={18} color={colors.accentText} />
-          </Pressable>
-        ) : hasText ? (
-          <Pressable style={styles.sendButton} onPress={onSend} accessibilityLabel={t('send')}>
-            <Ionicons name="arrow-up" size={20} color={colors.accentText} />
-          </Pressable>
-        ) : (
-          <>
+          <TextInput
+            placeholder={t('messagePlaceholder')}
+            placeholderTextColor={colors.textSecondary}
+            style={styles.input}
+            value={value}
+            onChangeText={onChangeText}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            multiline
+          />
+
+          {!expanded ? (
             <Pressable disabled style={styles.mic} accessibilityLabel={t('voiceSoon')}>
               <Ionicons name="mic-outline" size={22} color={colors.textSecondary} />
             </Pressable>
-            <Pressable disabled style={[styles.sendButton, styles.disabled]} accessibilityLabel={t('voiceSoon')}>
-              <Ionicons name="pulse" size={20} color={colors.accentText} />
+          ) : null}
+          {!expanded ? sendButton : null}
+        </View>
+
+        {expanded ? (
+          <View style={styles.bottomRow}>
+            <Pressable style={styles.plus} onPressIn={onPlus} accessibilityLabel={t('plusTitle')}>
+              <Ionicons name="add" size={22} color={colors.icon} />
             </Pressable>
-          </>
-        )}
+            <Pressable style={styles.modelChip} onPressIn={onModel} accessibilityLabel={t('modelSheetTitle')}>
+              <Text style={styles.modelText} numberOfLines={1}>
+                {model}
+              </Text>
+              <Ionicons name="chevron-down" size={12} color={colors.textSecondary} />
+            </Pressable>
+            <View style={styles.spacer} />
+            <Pressable disabled style={styles.mic} accessibilityLabel={t('voiceSoon')}>
+              <Ionicons name="mic-outline" size={22} color={colors.textSecondary} />
+            </Pressable>
+            {sendButton}
+          </View>
+        ) : null}
       </View>
     </BlurView>
   );
@@ -106,18 +142,32 @@ function makeStyles(c: Palette) {
       flex: 1,
       marginRight: 8,
     },
-    pill: {
-      flexDirection: 'row',
-      alignItems: 'center',
+    box: {
       marginHorizontal: 12,
       minHeight: 52,
       borderRadius: Radius.input,
       backgroundColor: c.surface,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
-      paddingLeft: 6,
-      paddingRight: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+    },
+    boxExpanded: {
+      borderRadius: 26,
+      paddingBottom: 6,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 4,
+    },
+    bottomRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    spacer: {
+      flex: 1,
     },
     plus: {
       width: 40,
@@ -131,6 +181,22 @@ function makeStyles(c: Palette) {
       color: c.text,
       fontSize: Type.body,
       paddingVertical: 10,
+      paddingHorizontal: 4,
+    },
+    modelChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      maxWidth: '55%',
+      height: 32,
+      paddingHorizontal: 12,
+      borderRadius: Radius.pill,
+      backgroundColor: c.surfaceHigh,
+    },
+    modelText: {
+      color: c.text,
+      fontSize: Type.small,
+      fontWeight: '500',
     },
     mic: {
       width: 36,

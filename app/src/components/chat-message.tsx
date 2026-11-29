@@ -1,14 +1,16 @@
 // Jedna poruka. Korisnik: zaobljeni mjehur desno (dugi pritisak: uredi, obriši, riavvolgi).
 // Model: markdown lijevo, ispod reda akcija (kopiraj, ponovo generiši, obriši, još) i značka brzine.
 import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import type { Message } from '@/utils/interfaces';
 import { useTheme } from '@/theme/theme';
 import { Markdown } from '@/components/markdown';
 import { ToolCard } from '@/components/tool-card';
+import { ThinkingBlock } from '@/components/thinking-block';
 import { badgeSpeed } from '@/chat/metrics';
+import { useI18n } from '@/i18n';
 
 interface Props {
   message: Message;
@@ -23,6 +25,7 @@ interface Props {
 
 function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRegenerate, onDelete, onMore, onDetails }: Props) {
   const { colors } = useTheme();
+  const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   if (message.role === 'user') {
@@ -38,16 +41,43 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   }
 
   const speed = badgeSpeed(message.meta);
+  // Izvori su u kartici pretrage; ako kartice nema, prikazuju se ispod odgovora.
+  const hasWebCard = message.tools?.some((tool) => tool.name === 'web_search') ?? false;
+  const uncited = message.meta?.webCheck === 'uncited';
   const canAct = message.id !== undefined;
 
   return (
     <View style={styles.botRow}>
+      {message.reasoning ? <ThinkingBlock text={message.reasoning} live={false} /> : null}
       {message.tools?.map((tool) => (
-        <ToolCard key={tool.callId} tool={tool} />
+        <ToolCard key={tool.callId} tool={tool} sources={tool.name === 'web_search' ? message.sources : undefined} />
       ))}
       <Pressable onPress={() => onDetails?.(message)} disabled={!message.meta}>
         <Markdown text={message.content} />
       </Pressable>
+      {message.sources && message.sources.length > 0 && !hasWebCard ? (
+        <View style={styles.sources}>
+          <Text style={styles.sourcesTitle}>{t('sourcesTitle')}</Text>
+          {message.sources.map((src) => (
+            <Pressable
+              key={`${src.n}-${src.url}`}
+              style={styles.source}
+              onPress={() => void Linking.openURL(src.url)}
+              accessibilityRole="link"
+              accessibilityLabel={src.title}>
+              <Text style={styles.sourceNum}>{src.n}</Text>
+              <View style={styles.sourceText}>
+                <Text style={styles.sourceTitle} numberOfLines={1}>
+                  {src.title}
+                </Text>
+                <Text style={styles.sourceDomain} numberOfLines={1}>
+                  {src.domain}
+                </Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {canAct ? (
         <View style={styles.actions}>
           <Pressable style={styles.action} onPress={() => onCopy?.(message)} hitSlop={6} accessibilityLabel="copy">
@@ -68,6 +98,12 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
             <Pressable style={styles.badge} onPress={() => onDetails?.(message)} accessibilityLabel={speed}>
               <Text style={styles.badgeText}>{speed}</Text>
             </Pressable>
+          ) : null}
+          {uncited ? (
+            <View style={styles.uncited} accessibilityLabel={t('webUncited')}>
+              <Ionicons name="alert-circle-outline" size={14} color={colors.textSecondary} />
+              <Text style={styles.uncitedText}>{t('webUncited')}</Text>
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -107,6 +143,41 @@ function makeStyles(c: Palette) {
       gap: 14,
       marginTop: 10,
     },
+    sources: {
+      marginTop: 12,
+      gap: 6,
+    },
+    sourcesTitle: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+      fontWeight: '600',
+    },
+    source: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: Radius.card,
+      backgroundColor: c.surfaceHigh,
+    },
+    sourceNum: {
+      color: c.accent,
+      fontSize: Type.small,
+      fontWeight: '700',
+      minWidth: 16,
+    },
+    sourceText: {
+      flex: 1,
+    },
+    sourceTitle: {
+      color: c.text,
+      fontSize: Type.small,
+    },
+    sourceDomain: {
+      color: c.textSecondary,
+      fontSize: 12,
+    },
     action: {
       width: 28,
       height: 28,
@@ -119,6 +190,20 @@ function makeStyles(c: Palette) {
       paddingVertical: 4,
       borderRadius: Radius.pill,
       backgroundColor: c.surfaceHigh,
+    },
+    uncited: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      marginLeft: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: Radius.pill,
+      backgroundColor: c.surfaceHigh,
+    },
+    uncitedText: {
+      color: c.textSecondary,
+      fontSize: Type.small,
     },
     badgeText: {
       color: c.text,

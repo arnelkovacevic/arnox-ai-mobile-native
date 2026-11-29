@@ -10,6 +10,10 @@ export interface Message {
   meta?: import('@/db/conversations').MessageMeta | null;
   // Pozivi alata vezani za poruku modela.
   tools?: ToolView[];
+  // Tekst razmišljanja modela (u memoriji za ovu sesiju).
+  reasoning?: string;
+  // Izvori pretrage na webu za poruku modela.
+  sources?: import('@/db/conversations').SourceRow[];
 }
 
 export interface ToolView {

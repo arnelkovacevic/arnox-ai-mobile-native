@@ -43,13 +43,17 @@ export interface StreamOptions {
   messages: ChatTurn[];
   // Razmišljanje modela (samo ako model to podržava). Podrazumijevano isključeno.
   think?: boolean;
-  // Alati (samo ako model to podržava).
+  // Alati (samo ako model to podržava). enabledTools: samo ovi alati se šalju modelu.
   tools?: boolean;
+  enabledTools?: string[];
   onToolCall?: (ev: ToolCallEvent) => void;
   onToolResult?: (ev: ToolResultEvent) => void;
   onConfirmRequired?: (ev: ToolCallEvent) => void;
+  onSources?: (ev: SourcesEvent) => void;
   signal: AbortSignal;
   onToken: (text: string) => void;
+  // Tekst razmišljanja modela (uživo, nije dio odgovora).
+  onThinking?: (text: string) => void;
 }
 
 export type StreamOutcome = 'done' | 'aborted';
@@ -58,6 +62,19 @@ export interface ToolCallEvent {
   id: string;
   name: string;
   arguments: unknown;
+}
+
+// Izvori pretrage na webu (numerisani u cijelom odgovoru).
+export interface SourceItem {
+  n: number;
+  title: string;
+  url: string;
+  domain: string;
+}
+
+export interface SourcesEvent {
+  tool_id: string;
+  items: SourceItem[];
 }
 
 export interface ToolResultEvent {
@@ -79,6 +96,8 @@ export interface DoneMeta {
   prompt_tokens?: number | null;
   completion_tokens?: number | null;
   done_reason?: string;
+  // Provjera odgovora kad je pretraga uključena: ima li odgovor izvor ([n]) ili priznanje.
+  web_check?: 'cited' | 'uncited';
 }
 
 export interface StreamResult {
@@ -108,7 +127,13 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         Accept: 'text/event-stream',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ model, messages, think: options.think === true, tools: options.tools === true }),
+      body: JSON.stringify({
+        model,
+        messages,
+        think: options.think === true,
+        tools: options.tools === true,
+        ...(options.enabledTools !== undefined ? { enabledTools: options.enabledTools } : {}),
+      }),
       signal,
     });
   } catch {
@@ -147,13 +172,18 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
       if (done) break;
       const text = decoder.decode(value, { stream: true });
       for (const event of parser.push(text)) {
-        if (event.event === 'token') {
+        if (event.event === 'thinking') {
+          const payload = JSON.parse(event.data) as { text?: unknown };
+          if (typeof payload.text === 'string') options.onThinking?.(payload.text);
+        } else if (event.event === 'token') {
           const payload = JSON.parse(event.data) as { text?: unknown };
           if (typeof payload.text === 'string') onToken(payload.text);
         } else if (event.event === 'tool_call') {
           options.onToolCall?.(JSON.parse(event.data) as ToolCallEvent);
         } else if (event.event === 'tool_result') {
           options.onToolResult?.(JSON.parse(event.data) as ToolResultEvent);
+        } else if (event.event === 'sources') {
+          options.onSources?.(JSON.parse(event.data) as SourcesEvent);
         } else if (event.event === 'confirm_required') {
           options.onConfirmRequired?.(JSON.parse(event.data) as ToolCallEvent);
         } else if (event.event === 'done') {

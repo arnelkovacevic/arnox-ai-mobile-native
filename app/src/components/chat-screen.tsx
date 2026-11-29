@@ -1,17 +1,17 @@
 // Ekran razgovora u stilu screenshota: gornja traka (meni, naslov razgovora s izborom, brojač tokena,
 // novi chat), poruke s akcijama (kopiraj, ponovo generiši, obriši, još), donji unos i red sa
 // pretragom/alatima (uskoro) i nazivom modela. Dugi pritisak na korisničku poruku: uredi, obriši, riavvolgi.
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   Share,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
@@ -27,13 +27,14 @@ import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
 import { ToolCard } from '@/components/tool-card';
+import { ThinkingBlock } from '@/components/thinking-block';
 import { MessageDetails } from '@/components/message-details';
 import { MessageInput } from '@/components/message-input';
+import { PlusSheet } from '@/components/plus-sheet';
+import { ModelSheet } from '@/components/model-sheet';
 import { useActionSheet, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
-import { getServerUrl } from '@/storage/settings';
-import { loadToken } from '@/storage/token';
-import { fetchModels } from '@/api/models';
+import { BlurView } from 'expo-blur';
 
 const logo = require('@/assets/images/logo.png');
 
@@ -48,14 +49,27 @@ export function ChatScreen({ chatId }: Props) {
   const dialog = useDialog();
   const sheet = useActionSheet();
   const { t, tList } = useI18n();
-  const { top, bottom } = useSafeAreaInsets();
-  const { colors } = useTheme();
+  const { top } = useSafeAreaInsets();
+  const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const listRef = useRef<FlatList<Message>>(null);
 
   const [draft, setDraft] = useState('');
+  const [showJump, setShowJump] = useState(false);
+
+  // Kad se otvori tastatura, posljednja poruka mora ostati iznad nje.
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidShow', () => {
+      listRef.current?.scrollToEnd({ animated: true });
+    });
+    return () => sub.remove();
+  }, []);
+
+  const jumpToEnd = () => {
+    listRef.current?.scrollToEnd({ animated: true });
+    setShowJump(false);
+  };
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [loadingModels, setLoadingModels] = useState(false);
   const [details, setDetails] = useState<MessageMeta | null>(null);
 
   const onChatCreated = useCallback((id: number) => router.replace(`/chat/${id}`), [router]);
@@ -63,18 +77,32 @@ export function ChatScreen({ chatId }: Props) {
 
   // Potvrda za alat koji traži odobrenje (naš dijalog).
   const onConfirmRequest = useCallback(
-    (name: string, args: unknown) =>
-      dialog.confirm({
+    (name: string, args: unknown) => {
+      if (name === 'web_search') {
+        // Pretraga: korisnik vidi tačno upit ili adresu koja će otići van uređaja.
+        const a = (args ?? {}) as { query?: unknown; url?: unknown };
+        const what = typeof a.query === 'string' && a.query !== '' ? t('webConfirmQuery', { query: a.query }) : t('webConfirmUrl', { url: String(a.url ?? '') });
+        return dialog.confirm({
+          title: t('toolConfirmTitle'),
+          message: `${t('webConfirmBody')}\n${what}`,
+          confirmText: t('toolConfirmApprove'),
+          cancelText: t('toolConfirmDeny'),
+        });
+      }
+      return dialog.confirm({
         title: t('toolConfirmTitle'),
         message: t('toolConfirmBody', { name }) + (args ? `\n${JSON.stringify(args)}` : ''),
         confirmText: t('toolConfirmApprove'),
         cancelText: t('toolConfirmDeny'),
-      }),
+      });
+    },
     [dialog, t]
   );
 
   const chat = useChat({ chatId, onChatCreated, onNotice, onConfirmRequest });
-  const { title, messages, phase, streamText, model, contextTokens, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools } = chat;
+  const { title, messages, phase, streamText, model, contextTokens, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools, toolsOff, thinkText } = chat;
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   const busy = phase !== 'idle';
   const empty = messages.length === 0 && !busy;
   const lastBotId = [...messages].reverse().find((m) => m.role === 'bot')?.id;
@@ -184,39 +212,6 @@ export function ChatScreen({ chatId }: Props) {
     setDraft('');
   };
 
-  const openModelPicker = async () => {
-    const serverUrl = getServerUrl();
-    let token: string | null = null;
-    try {
-      token = await loadToken();
-    } catch {
-      token = null;
-    }
-    if (!serverUrl || !token) {
-      toast.show(t('serverNotConfigured'), 'error');
-      return;
-    }
-    setLoadingModels(true);
-    const result = await fetchModels(serverUrl, token);
-    setLoadingModels(false);
-    if (!result.ok) {
-      toast.show(t('modelsError'), 'error');
-      return;
-    }
-    if (result.models.length === 0) {
-      toast.show(t('noModels'), 'error');
-      return;
-    }
-    sheet.show({
-      title: t('chooseModel'),
-      cancelText: t('cancel'),
-      items: result.models.map((m) => ({
-        label: m.name === model ? `✓ ${m.name}` : m.name,
-        onPress: () => void chat.setModel(m.name),
-      })),
-    });
-  };
-
   const openPrompt = async () => {
     const value = await dialog.prompt({
       title: t('systemPromptTitle'),
@@ -263,6 +258,7 @@ export function ChatScreen({ chatId }: Props) {
       </View>
     ) : (
       <View>
+        <ThinkingBlock text={thinkText} live />
         {liveTools.map((tool) => (
           <ToolCard key={tool.callId} tool={tool} />
         ))}
@@ -328,9 +324,24 @@ export function ChatScreen({ chatId }: Props) {
           contentContainerStyle={styles.listContent}
           keyboardDismissMode="on-drag"
           ListFooterComponent={footer ?? undefined}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+          onScroll={(e) => {
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            const distance = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+            setShowJump(distance > 120);
+          }}
+          scrollEventThrottle={64}
+          onContentSizeChange={() => {
+            if (!showJump) listRef.current?.scrollToEnd({ animated: true });
+          }}
         />
       )}
+      {showJump && !empty ? (
+        <Pressable style={styles.jump} onPress={jumpToEnd} accessibilityLabel="scroll-down">
+          <BlurView intensity={40} tint={scheme === 'dark' ? 'dark' : 'light'} style={styles.jumpBlur}>
+            <Ionicons name="arrow-down" size={18} color={colors.text} />
+          </BlurView>
+        </Pressable>
+      ) : null}
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <MessageInput
@@ -341,55 +352,33 @@ export function ChatScreen({ chatId }: Props) {
           busy={busy}
           editing={editingId !== null}
           onCancelEdit={cancelEdit}
+          model={model}
+          onPlus={() => setPlusOpen(true)}
+          onModel={() => setModelOpen(true)}
         />
-        <View style={[styles.bottomRow, { paddingBottom: bottom > 0 ? 0 : 4 }]}>
-          <View style={styles.chips}>
-            <View style={styles.chip}>
-              <Ionicons name="search" size={14} color={colors.textSecondary} />
-              <Text style={styles.chipText}>{t('searchChip')}</Text>
-            </View>
-            <View style={styles.chip}>
-              <Ionicons name="construct-outline" size={14} color={colors.textSecondary} />
-              <Text style={styles.chipText}>{t('toolsChip')}</Text>
-              <Switch
-                value={toolsEnabled}
-                disabled={!supportsTools}
-                onValueChange={(on) => void chat.setTools(on)}
-                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
-                thumbColor="#FFFFFF"
-                style={styles.switch}
-                accessibilityLabel={t('toolsChip')}
-              />
-            </View>
-            {supportsThinking ? (
-              <View style={styles.chip}>
-                <Ionicons name="bulb-outline" size={14} color={colors.textSecondary} />
-                <Text style={styles.chipText}>{t('thinkingChip')}</Text>
-                <Switch
-                  value={thinking}
-                  onValueChange={(on) => void chat.setThinking(on)}
-                  trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
-                  thumbColor="#FFFFFF"
-                  style={styles.switch}
-                  accessibilityLabel={t('thinkingChip')}
-                />
-              </View>
-            ) : null}
-          </View>
-          <Pressable style={styles.modelPill} onPress={openModelPicker} disabled={loadingModels}>
-            {loadingModels ? (
-              <ActivityIndicator size="small" color={colors.accent} />
-            ) : (
-              <Ionicons name="hardware-chip-outline" size={14} color={colors.accent} />
-            )}
-            <Text style={styles.modelText} numberOfLines={1}>
-              {model}
-            </Text>
-          </Pressable>
-        </View>
       </KeyboardAvoidingView>
 
       {details ? <MessageDetails meta={details} onClose={() => setDetails(null)} /> : null}
+      <PlusSheet
+        visible={plusOpen}
+        onClose={() => setPlusOpen(false)}
+        masterOn={toolsEnabled}
+        supportsTools={supportsTools}
+        toolsOff={toolsOff}
+        onMaster={(on) => void chat.setTools(on)}
+        onTool={(key, on) => void chat.setToolOn(key, on)}
+        webMode={chat.webMode}
+        onWebMode={(mode) => void chat.setWebMode(mode)}
+      />
+      <ModelSheet
+        visible={modelOpen}
+        onClose={() => setModelOpen(false)}
+        model={model}
+        supportsThinking={supportsThinking}
+        thinking={thinking}
+        onSelectModel={(name) => void chat.setModel(name)}
+        onThinking={(on) => void chat.setThinking(on)}
+      />
     </View>
   );
 }
@@ -476,6 +465,21 @@ function makeStyles(c: Palette) {
     },
     list: {
       flex: 1,
+    },
+    jump: {
+      position: 'absolute',
+      right: 16,
+      bottom: 12,
+      borderRadius: 20,
+      overflow: 'hidden',
+    },
+    jumpBlur: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
     },
     listContent: {
       paddingTop: 16,

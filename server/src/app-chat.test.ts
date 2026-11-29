@@ -242,3 +242,25 @@ test('POST /chat: tajmaut bez novih tokena daje error timeout', async () => {
     fake.setMode('ok');
   }
 });
+
+test('razmišljanje: thinking događaji idu klijentu, odgovor ostaje čist', async () => {
+  fake.setMode('think-ok');
+  await start(config());
+  try {
+    const res = await fetch(base + '/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ ...CHAT, think: true }),
+    });
+    const events = parseEvents(await res.text());
+    const thinking = events.filter((e) => e.event === 'thinking').map((e) => e.data.text).join('');
+    assert.equal(thinking, 'Razmišljam');
+    const text = events.filter((e) => e.event === 'token').map((e) => e.data.text).join('');
+    assert.equal(text, 'Zdravo');
+    assert.equal(events.at(-1)?.event, 'done');
+  } finally {
+    await stop();
+    fake.setMode('ok');
+  }
+});
+

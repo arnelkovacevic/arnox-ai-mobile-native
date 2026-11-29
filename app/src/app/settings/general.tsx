@@ -1,13 +1,15 @@
 // Ekran "Generale" (kao u screenshotu): početni ekran, izgled i boja, nadimak, jezik,
 // automatska ispravka i haptički odgovor. Izbori se odmah čuvaju.
 import { useState } from 'react';
-import { ScrollView, Text, View, Pressable as RNPressable } from 'react-native';
+import { Pressable, ScrollView, Text, View, Pressable as RNPressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LANGUAGES, useI18n, type Language, type TKey } from '@/i18n';
 import { useActionSheet } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
 import { getFlag, getNickname, setFlag, setNickname, type AppearanceMode } from '@/storage/settings';
+import { ACCENT_IDS, ACCENTS, type AccentId } from '@/theme/accents';
+import { BottomSheet } from '@/components/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import {
   InputRow,
@@ -30,13 +32,21 @@ export default function GeneralSettings() {
   const { top, bottom } = useSafeAreaInsets();
   const styles = useSettingsStyles();
   const { t, lang, setLanguage } = useI18n();
-  const { mode, setMode } = useTheme();
+  const { mode, setMode, accent, setAccent, colors, scheme } = useTheme();
   const sheet = useActionSheet();
 
   const [nickname, setNicknameState] = useState(getNickname());
   const [autocorrect, setAutocorrect] = useState(getFlag('autocorrect', true));
   const [haptics, setHaptics] = useState(getFlag('haptics', true));
   const [sticky, setSticky] = useState(getFlag('toastSticky', false));
+  const [accentOpen, setAccentOpen] = useState(false);
+  const accentNames: Record<AccentId, TKey> = {
+    blue: 'accentBlue',
+    purple: 'accentPurple',
+    red: 'accentRed',
+    green: 'accentGreen',
+    orange: 'accentOrange',
+  };
 
 
   const pickLanguage = () => {
@@ -60,7 +70,12 @@ export default function GeneralSettings() {
 
         <Section>
           <ThemeRow mode={mode} onChange={setMode} label={t('generalAppearance')} />
-          <Row label={t('generalAccent')} value={t('accentBlue')} disabled last />
+          <AccentRow
+            onPress={() => setAccentOpen(true)}
+            label={t('generalAccent')}
+            dot={colors.accent}
+            name={t(accentNames[accent])}
+          />
         </Section>
 
         <Section title={t('generalNickname')} footer={t('generalNicknameHint')}>
@@ -113,6 +128,25 @@ export default function GeneralSettings() {
           />
         </Section>
       </ScrollView>
+
+      <BottomSheet visible={accentOpen} title={t('generalAccent')} onClose={() => setAccentOpen(false)}>
+        {ACCENT_IDS.map((id) => {
+          const selected = id === accent;
+          return (
+            <Pressable
+              key={id}
+              style={[styles.rowWrap, { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 }]}
+              onPress={() => {
+                setAccent(id);
+                setAccentOpen(false);
+              }}>
+              <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: ACCENTS[id][scheme] }} />
+              <Text style={[styles.rowLabel, { flex: 1 }]}>{t(accentNames[id])}</Text>
+              {selected ? <Ionicons name="checkmark" size={20} color={colors.accent} /> : null}
+            </Pressable>
+          );
+        })}
+      </BottomSheet>
     </View>
   );
 }
@@ -155,3 +189,21 @@ function ThemeRow({ mode, onChange, label }: { mode: AppearanceMode; onChange: (
     </View>
   );
 }
+
+// Red "Boja naglaska": tačka u trenutnoj boji i naziv. Klik otvara izbor od pet boja.
+function AccentRow({ label, onPress, dot, name }: { label: string; onPress: () => void; dot: string; name: string }) {
+  const { colors } = useTheme();
+  const styles = useSettingsStyles();
+  return (
+    <View style={[styles.rowWrap, styles.rowBorder]}>
+      <Pressable style={styles.row} onPress={onPress}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: dot }} />
+          <Text style={{ color: colors.textSecondary, fontSize: 16 }}>{name}</Text>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
