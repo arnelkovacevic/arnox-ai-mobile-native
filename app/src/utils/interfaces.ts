@@ -6,6 +6,20 @@ export interface Message {
   id?: number;
   role: MessageRole;
   content: string;
+  // Metrike odgovora (samo za poruke modela).
+  meta?: import('@/db/conversations').MessageMeta | null;
+  // Pozivi alata vezani za poruku modela.
+  tools?: ToolView[];
+}
+
+export interface ToolView {
+  callId: string;
+  name: string;
+  args: string;
+  result: string | null;
+  error: string | null;
+  durationMs: number | null;
+  status: 'running' | 'ok' | 'error';
 }
 
 export interface Chat {

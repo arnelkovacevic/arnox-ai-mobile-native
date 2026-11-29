@@ -82,6 +82,49 @@ CREATE INDEX idx_messages_conversation ON messages (conversation_id, id);
 CREATE INDEX idx_conversations_list ON conversations (pinned, updated_at);
 `,
   },
+  {
+    // M5: sistemski prompt po razgovoru. Postojeći podaci ostaju; nova kolona ima prazan podrazumijevani string.
+    version: 4,
+    sql: `
+ALTER TABLE conversations ADD COLUMN system_prompt TEXT NOT NULL DEFAULT '';
+`,
+  },
+  {
+    // M6 priprema: metrike odgovora (vrijeme, brzina, tokeni) čuvaju se uz poruku, kao JSON.
+    version: 5,
+    sql: `
+ALTER TABLE messages ADD COLUMN meta TEXT;
+`,
+  },
+  {
+    // Razmišljanje modela po razgovoru (uključeno/isključeno). Podrazumijevano isključeno.
+    version: 6,
+    sql: `
+ALTER TABLE conversations ADD COLUMN thinking INTEGER NOT NULL DEFAULT 0 CHECK (thinking IN (0, 1));
+`,
+  },
+  {
+    // M7 alati: tabela poziva alata po poruci, i uključenost alata po razgovoru.
+    version: 7,
+    sql: `
+CREATE TABLE tool_events (
+  id INTEGER PRIMARY KEY NOT NULL,
+  message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+  call_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  args_json TEXT NOT NULL DEFAULT '{}',
+  result_summary TEXT,
+  error TEXT,
+  duration_ms INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+CREATE INDEX idx_tool_events_message ON tool_events (message_id);
+
+ALTER TABLE conversations ADD COLUMN tools_enabled INTEGER NOT NULL DEFAULT 0 CHECK (tools_enabled IN (0, 1));
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

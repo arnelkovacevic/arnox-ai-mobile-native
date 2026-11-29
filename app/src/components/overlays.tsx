@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Animated, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
+import { getFlag } from '@/storage/settings';
 
 // ---------- Toast ----------
 type ToastKind = 'info' | 'error';
@@ -86,7 +87,9 @@ export function AppOverlays({ children }: { children: ReactNode }) {
         if (toastTimer.current) clearTimeout(toastTimer.current);
         const id = Date.now();
         setToast({ message, kind, id });
-        toastTimer.current = setTimeout(() => setToast(null), 2600);
+        // Opcija "Zadrži obavještenja": duže na ekranu.
+        const duration = getFlag('toastSticky', false) ? 6000 : 2600;
+        toastTimer.current = setTimeout(() => setToast(null), duration);
       },
     }),
     []
@@ -276,18 +279,22 @@ function makeStyles(c: Palette) {
     },
     dialog: {
       backgroundColor: c.surface,
-      borderRadius: 20,
-      padding: 20,
+      borderRadius: 26,
+      padding: 24,
       gap: 10,
     },
     dialogTitle: {
       fontSize: 18,
       fontWeight: '600',
       color: c.text,
+      textAlign: 'center',
     },
     dialogMessage: {
       fontSize: Type.body,
       color: c.textSecondary,
+      textAlign: 'center',
+      lineHeight: 21,
+      marginBottom: 6,
     },
     dialogInput: {
       borderRadius: 12,
@@ -300,13 +307,12 @@ function makeStyles(c: Palette) {
     },
     dialogButtons: {
       flexDirection: 'row',
-      justifyContent: 'flex-end',
       gap: 10,
-      marginTop: 8,
+      marginTop: 10,
     },
     dialogBtn: {
-      height: 44,
-      paddingHorizontal: 18,
+      flex: 1,
+      height: 48,
       borderRadius: Radius.pill,
       alignItems: 'center',
       justifyContent: 'center',

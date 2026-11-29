@@ -1,15 +1,36 @@
-// Hook za razgovor: učitava razgovor i poruke, šalje ih serveru, prikazuje tokene dok stižu i čuva odgovor.
-// Razgovor pamti svoj model (novi razgovor dobija model iz postavki u trenutku kreiranja).
-// Stop prekida zahtjev. Greške idu preko onNotice (Toast), nikad Alert.
+// Hook za razgovor. Čuva poruke (sa ID-jevima iz baze), šalje ih serveru, prikazuje tokene dok stižu,
+// i nudi: regeneraciju zadnjeg odgovora, uređivanje korisničke poruke, izbor modela i sistemski prompt
+// po razgovoru. Stop prekida zahtjev. Greške idu preko onNotice (Toast), nikad Alert.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChatError, streamChat } from '@/api/chat';
+import { ChatError, respondToolConfirm, streamChat, type ChatTurn, type DoneMeta, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
 import { useSQLiteContext } from '@/db';
-import { addMessage, createConversation, getConversation, getMessages } from '@/db/conversations';
+import {
+  addMessage,
+  createConversation,
+  deleteMessage,
+  rewindFrom,
+  deleteMessagesAfter,
+  getConversation,
+  getMessages,
+  makeTitle,
+  renameConversation,
+  addToolEvents,
+  listToolEventsByConversation,
+  setConversationModel,
+  setConversationThinking,
+  setToolsEnabled,
+  setSystemPrompt,
+  updateMessageContent,
+} from '@/db/conversations';
+import { fetchModels } from '@/api/models';
 import { loadToken } from '@/storage/token';
 import { getModel, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
-import type { Message } from '@/utils/interfaces';
-import { buildHistory, errorKeyFor } from './history';
+import type { Message, ToolView } from '@/utils/interfaces';
+import { errorKeyFor } from './history';
+import type { MessageMeta } from '@/db/conversations';
+import { buildRequestMessages, editTarget, estimateTokens, regenerateTarget, type PlainMessage } from './plan';
+import { hapticDone, hapticStop } from '@/platform/feedback';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -17,25 +38,63 @@ interface Options {
   chatId: number | null;
   onChatCreated: (id: number) => void;
   onNotice: (message: string, kind: 'info' | 'error') => void;
+  // Potvrda za alat koji to traži (odgovara korisnik).
+  onConfirmRequest?: (name: string, args: unknown) => Promise<boolean>;
 }
 
-export function useChat({ chatId, onChatCreated, onNotice }: Options) {
+export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: Options) {
   const db = useSQLiteContext();
   const { t } = useI18n();
   const [messages, setMessages] = useState<Message[]>([]);
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [streamText, setStreamText] = useState('');
-  const [model, setModel] = useState<string>(() => getModel());
+  const [model, setModelState] = useState<string>(() => getModel());
+  const [systemPrompt, setSystemPromptState] = useState('');
+  const [title, setTitle] = useState('');
+  const [thinking, setThinkingState] = useState(false);
+  const [supportsThinking, setSupportsThinking] = useState(false);
+  const [toolsEnabled, setToolsEnabledState] = useState(false);
+  const [supportsTools, setSupportsTools] = useState(false);
+  const [liveTools, setLiveTools] = useState<ToolView[]>([]);
 
   const chatIdRef = useRef<number | null>(chatId);
   const modelRef = useRef<string>(model);
+  const systemRef = useRef<string>('');
   const messagesRef = useRef<Message[]>(messages);
   const phaseRef = useRef<ChatPhase>('idle');
   const abortRef = useRef<AbortController | null>(null);
+  const thinkingRef = useRef(false);
+  const supportsRef = useRef(false);
+  const toolsRef = useRef(false);
+  const supportsToolsRef = useRef(false);
+  const confirmRef = useRef(onConfirmRequest);
+  useEffect(() => {
+    confirmRef.current = onConfirmRequest;
+  }, [onConfirmRequest]);
 
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  // Da li model podržava razmišljanje (iz GET /models). Ako ne može da se provjeri: ne podržava.
+  const refreshCaps = useCallback(async (name: string) => {
+    const serverUrl = getServerUrl();
+    const token = await loadToken().catch(() => null);
+    let thinkingOk = false;
+    let toolsOk = false;
+    if (serverUrl && token) {
+      const result = await fetchModels(serverUrl, token);
+      if (result.ok) {
+        const m = result.models.find((x) => x.name === name);
+        thinkingOk = m?.supportsThinking === true;
+        toolsOk = m?.supportsTools === true;
+      }
+    }
+    supportsRef.current = thinkingOk;
+    setSupportsThinking(thinkingOk);
+    supportsToolsRef.current = toolsOk;
+    setSupportsTools(toolsOk);
+  }, []);
 
   // Učitavanje razgovora i poruka pri promjeni razgovora.
   useEffect(() => {
@@ -44,13 +103,36 @@ export function useChat({ chatId, onChatCreated, onNotice }: Options) {
     if (chatId === null) return;
     let cancelled = false;
     Promise.all([getConversation(db, chatId), getMessages(db, chatId)])
-      .then(([conv, rows]) => {
+      .then(async ([conv, rows]) => {
         if (cancelled) return;
-        // Stari razgovori bez modela (iz verzije 2) koriste model iz postavki.
+        // Stari razgovori bez modela koriste model iz postavki.
         const convModel = conv?.model || getModel();
         modelRef.current = convModel;
-        setModel(convModel);
-        setMessages(rows);
+        systemRef.current = conv?.systemPrompt ?? '';
+        setModelState(convModel);
+        setSystemPromptState(systemRef.current);
+        setTitle(conv?.title ?? '');
+        thinkingRef.current = conv?.thinking ?? false;
+        setThinkingState(thinkingRef.current);
+        toolsRef.current = conv?.toolsEnabled ?? false;
+        setToolsEnabledState(toolsRef.current);
+        void refreshCaps(convModel);
+        const toolMap = await listToolEventsByConversation(db, chatId);
+        if (cancelled) return;
+        setMessages(
+          rows.map((r) => ({
+            ...r,
+            tools: (toolMap.get(r.id ?? -1) ?? []).map((e) => ({
+              callId: e.callId,
+              name: e.name,
+              args: e.args,
+              result: e.resultSummary,
+              error: e.error,
+              durationMs: e.durationMs,
+              status: e.status,
+            })),
+          }))
+        );
       })
       .catch(() => {
         if (!cancelled) onNotice(t('errorGeneric'), 'error');
@@ -58,18 +140,16 @@ export function useChat({ chatId, onChatCreated, onNotice }: Options) {
     return () => {
       cancelled = true;
     };
-  }, [chatId, db, onNotice, t]);
+  }, [chatId, db, onNotice, t, refreshCaps]);
 
   const setPhaseBoth = (next: ChatPhase) => {
     phaseRef.current = next;
     setPhase(next);
   };
 
-  const send = useCallback(
-    async (raw: string) => {
-      const text = raw.trim();
-      if (!text || phaseRef.current !== 'idle') return;
-
+  // Zajednički tok: šalje zahtjev i čuva odgovor (u bazi i u listi). Vraća se kad je sve završeno.
+  const runStream = useCallback(
+    async (convId: number, requestMessages: ChatTurn[], isNewChat: boolean) => {
       const serverUrl = getServerUrl();
       if (!serverUrl) {
         onNotice(t('serverNotConfigured'), 'error');
@@ -86,45 +166,63 @@ export function useChat({ chatId, onChatCreated, onNotice }: Options) {
         return;
       }
 
-      // Korisnikova poruka se odmah čuva i prikazuje.
-      let id = chatIdRef.current;
-      const isNewChat = id === null;
-      try {
-        if (id === null) {
-          modelRef.current = getModel();
-          id = await createConversation(db, text, modelRef.current);
-          setModel(modelRef.current);
-        }
-        await addMessage(db, id, 'user', text);
-      } catch {
-        onNotice(t('errorGeneric'), 'error');
-        return;
-      }
-      chatIdRef.current = id;
-      const userMessage: Message = { role: 'user', content: text };
-      const history = buildHistory([...messagesRef.current, userMessage]);
-      setMessages((prev) => [...prev, userMessage]);
-
       const controller = new AbortController();
       abortRef.current = controller;
       setStreamText('');
       setPhaseBoth('thinking');
 
+      const started = Date.now();
+      let collected: ToolView[] = [];
+      let firstAt: number | null = null;
       let partial = '';
+      let outcome: 'done' | 'aborted' | 'error' = 'done';
+      let doneMeta: DoneMeta | undefined;
       try {
-        await streamChat({
+        const result = await streamChat({
           serverUrl,
           token,
           model: modelRef.current,
-          messages: history,
+          messages: requestMessages,
+          think: thinkingRef.current && supportsRef.current,
+          tools: toolsRef.current && supportsToolsRef.current,
+          onToolCall: (ev: ToolCallEvent) => {
+            collected = [...collected, { callId: ev.id, name: ev.name, args: JSON.stringify(ev.arguments ?? {}), result: null, error: null, durationMs: null, status: 'running' }];
+            setLiveTools(collected);
+          },
+          onToolResult: (ev: ToolResultEvent) => {
+            collected = collected.map((t) =>
+              t.callId === ev.id
+                ? {
+                    ...t,
+                    status: ev.ok ? 'ok' : 'error',
+                    result: ev.ok && ev.result !== undefined ? JSON.stringify(ev.result).slice(0, 600) : null,
+                    error: ev.ok ? null : (ev.error ?? 'error'),
+                    durationMs: ev.duration_ms,
+                  }
+                : t
+            );
+            setLiveTools(collected);
+          },
+          onConfirmRequired: (ev: ToolCallEvent) => {
+            const ask = confirmRef.current;
+            if (!ask) {
+              void respondToolConfirm(serverUrl, token, ev.id, false);
+              return;
+            }
+            void ask(ev.name, ev.arguments).then((ok) => respondToolConfirm(serverUrl, token, ev.id, ok));
+          },
           signal: controller.signal,
           onToken: (piece) => {
+            if (firstAt === null) firstAt = Date.now();
             if (phaseRef.current !== 'streaming') setPhaseBoth('streaming');
             partial += piece;
             setStreamText(partial);
           },
         });
+        if (result.outcome === 'aborted') outcome = 'aborted';
+        doneMeta = result.done;
       } catch (err) {
+        outcome = 'error';
         const code = err instanceof ChatError ? err.code : 'network';
         const params = err instanceof ChatError ? err.params : {};
         onNotice(t(errorKeyFor(code), params), 'error');
@@ -132,25 +230,248 @@ export function useChat({ chatId, onChatCreated, onNotice }: Options) {
         // Ono što je stiglo do prekida ili greške se čuva kao odgovor.
         if (partial.trim().length > 0) {
           try {
-            await addMessage(db, id, 'bot', partial);
-            setMessages((prev) => [...prev, { role: 'bot', content: partial }]);
+            const meta: MessageMeta = {
+              model: modelRef.current,
+              totalMs: doneMeta?.total_ms ?? Date.now() - started,
+              loadMs: doneMeta?.load_ms ?? null,
+              promptEvalMs: doneMeta?.prompt_eval_ms ?? null,
+              evalMs: doneMeta?.eval_ms ?? null,
+              promptTokens: doneMeta?.prompt_tokens ?? null,
+              completionTokens: doneMeta?.completion_tokens ?? null,
+              firstTokenMs: firstAt === null ? null : firstAt - started,
+              doneReason: outcome === 'aborted' ? 'aborted' : (doneMeta?.done_reason ?? 'stop'),
+              finishedAt: Date.now(),
+            };
+            const botId = await addMessage(db, convId, 'bot', partial, meta);
+            if (collected.length > 0) {
+              await addToolEvents(
+                db,
+                botId,
+                collected.map((t) => ({
+                  callId: t.callId,
+                  name: t.name,
+                  args: t.args,
+                  resultSummary: t.result,
+                  error: t.error,
+                  durationMs: t.durationMs,
+                  status: t.status === 'error' ? 'error' : 'ok',
+                }))
+              );
+            }
+            setMessages((prev) => [...prev, { id: botId, role: 'bot', content: partial, meta, tools: collected }]);
           } catch {
             onNotice(t('errorGeneric'), 'error');
           }
         }
         setStreamText('');
+        setLiveTools([]);
         abortRef.current = null;
         setPhaseBoth('idle');
-        // Novi razgovor se otvara tek kad je odgovor sačuvan, da ekran ne bi bio zamijenjen usred streaminga.
-        if (isNewChat) onChatCreated(id);
+        if (outcome === 'aborted') hapticStop();
+        if (outcome === 'done' && partial.trim().length > 0) hapticDone();
+        // Novi razgovor se otvara tek kad je odgovor sačuvan.
+        if (isNewChat) onChatCreated(convId);
       }
     },
     [db, onChatCreated, onNotice, t]
+  );
+
+  const send = useCallback(
+    async (raw: string) => {
+      const text = raw.trim();
+      if (!text || phaseRef.current !== 'idle') return;
+      if (!getServerUrl()) {
+        onNotice(t('serverNotConfigured'), 'error');
+        return;
+      }
+
+      let id = chatIdRef.current;
+      const isNewChat = id === null;
+      let userId: number;
+      try {
+        if (id === null) {
+          modelRef.current = getModel();
+          id = await createConversation(db, text, modelRef.current);
+          setTitle(makeTitle(text));
+          if (systemRef.current) await setSystemPrompt(db, id, systemRef.current);
+          setModelState(modelRef.current);
+        }
+        userId = await addMessage(db, id, 'user', text);
+      } catch {
+        onNotice(t('errorGeneric'), 'error');
+        return;
+      }
+      chatIdRef.current = id;
+      const userMessage: Message = { id: userId, role: 'user', content: text };
+      const next = [...messagesRef.current, userMessage];
+      setMessages(next);
+      await runStream(id, buildRequestMessages(systemRef.current, next as PlainMessage[]), isNewChat);
+    },
+    [db, onNotice, runStream, t]
+  );
+
+  // Regeneracija: briše zadnji odgovor i traži novi na istu korisničku poruku.
+  const regenerate = useCallback(async () => {
+    const id = chatIdRef.current;
+    if (id === null || phaseRef.current !== 'idle') return;
+    const list = messagesRef.current as PlainMessage[];
+    const index = regenerateTarget(list);
+    if (index === -1 || list[index].id === undefined) return;
+    const target = list[index];
+    try {
+      await deleteMessagesAfter(db, id, target.id as number);
+    } catch {
+      onNotice(t('errorGeneric'), 'error');
+      return;
+    }
+    const kept = messagesRef.current.slice(0, index + 1);
+    setMessages(kept);
+    await runStream(id, buildRequestMessages(systemRef.current, kept as PlainMessage[]), false);
+  }, [db, onNotice, runStream, t]);
+
+  // Uređivanje: korisnička poruka se mijenja, sve poslije nje se briše, i odgovor se traži ponovo.
+  const edit = useCallback(
+    async (messageId: number, raw: string) => {
+      const id = chatIdRef.current;
+      const text = raw.trim();
+      if (id === null || !text || phaseRef.current !== 'idle') return;
+      const index = editTarget(messagesRef.current as PlainMessage[], messageId);
+      if (index === -1) return;
+      try {
+        await updateMessageContent(db, messageId, text);
+        await deleteMessagesAfter(db, id, messageId);
+      } catch {
+        onNotice(t('errorGeneric'), 'error');
+        return;
+      }
+      const kept = messagesRef.current.slice(0, index).concat({ ...messagesRef.current[index], content: text });
+      setMessages(kept);
+      await runStream(id, buildRequestMessages(systemRef.current, kept as PlainMessage[]), false);
+    },
+    [db, onNotice, runStream, t]
+  );
+
+  // Model po razgovoru. Za novi razgovor važi kad se kreira.
+  const setModel = useCallback(
+    async (name: string) => {
+      modelRef.current = name;
+      setModelState(name);
+      void refreshCaps(name);
+      const id = chatIdRef.current;
+      if (id !== null) await setConversationModel(db, id, name).catch(() => undefined);
+    },
+    [db, refreshCaps]
+  );
+
+  // Alati uključeni/isključeni za ovaj razgovor (samo ako model podržava).
+  const setTools = useCallback(
+    async (on: boolean) => {
+      toolsRef.current = on;
+      setToolsEnabledState(on);
+      const id = chatIdRef.current;
+      if (id !== null) await setToolsEnabled(db, id, on).catch(() => undefined);
+    },
+    [db]
+  );
+
+  // Razmišljanje uključeno/isključeno za ovaj razgovor.
+  const setThinking = useCallback(
+    async (on: boolean) => {
+      thinkingRef.current = on;
+      setThinkingState(on);
+      const id = chatIdRef.current;
+      if (id !== null) await setConversationThinking(db, id, on).catch(() => undefined);
+    },
+    [db]
+  );
+
+  // Sistemski prompt po razgovoru. Za novi razgovor se primjenjuje kad se kreira.
+  const setPrompt = useCallback(
+    async (text: string) => {
+      systemRef.current = text.trim();
+      setSystemPromptState(systemRef.current);
+      const id = chatIdRef.current;
+      if (id !== null) await setSystemPrompt(db, id, systemRef.current).catch(() => undefined);
+    },
+    [db]
   );
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
 
-  return { messages, phase, streamText, model, send, stop };
+  // Brisanje jedne poruke (ostale ostaju).
+  const removeOne = useCallback(
+    async (messageId: number) => {
+      try {
+        await deleteMessage(db, messageId);
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      } catch {
+        onNotice(t('errorGeneric'), 'error');
+      }
+    },
+    [db, onNotice, t]
+  );
+
+  // "Riavvolgi": briše korisničku poruku i sve poslije nje; tekst se vraća u polje za unos.
+  // Vraća tekst poruke (ili null ako nije moguće).
+  const rewind = useCallback(
+    async (messageId: number): Promise<string | null> => {
+      const id = chatIdRef.current;
+      const index = messagesRef.current.findIndex((m) => m.id === messageId);
+      if (id === null || index === -1 || phaseRef.current !== 'idle') return null;
+      const text = messagesRef.current[index].content;
+      try {
+        await rewindFrom(db, id, messageId);
+      } catch {
+        onNotice(t('errorGeneric'), 'error');
+        return null;
+      }
+      setMessages(messagesRef.current.slice(0, index));
+      return text;
+    },
+    [db, onNotice, t]
+  );
+
+  // Procjena konteksta (nije tačno brojanje tokena modela).
+  const contextText = [systemPrompt, ...messages.map((m) => m.content)];
+  const contextTokens = estimateTokens(contextText);
+
+  // Ručno preimenovanje razgovora (iz izbornika razgovora).
+  const rename = useCallback(
+    async (name: string) => {
+      const id = chatIdRef.current;
+      if (id === null) return;
+      await renameConversation(db, id, name);
+      setTitle(name.trim());
+    },
+    [db]
+  );
+
+  return {
+    title,
+    rename,
+    thinking,
+    supportsThinking,
+    setThinking,
+    toolsEnabled,
+    supportsTools,
+    setTools,
+    liveTools,
+    messages,
+    phase,
+    streamText,
+    model,
+    systemPrompt,
+    contextCount: messages.length,
+    contextTokens,
+    send,
+    regenerate,
+    edit,
+    stop,
+    removeOne,
+    rewind,
+    setModel,
+    setPrompt,
+  };
 }

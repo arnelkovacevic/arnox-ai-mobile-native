@@ -8,21 +8,36 @@ export interface OllamaModelInfo {
 }
 
 // Jedan NDJSON red iz /api/chat (stream). Sadržaj se prosljeđuje klijentu, nikad se ne loguje.
+export interface OllamaToolCall {
+  function: { name: string; arguments: unknown };
+}
+
 export interface OllamaChatChunk {
-  message?: { content?: string };
+  message?: { content?: string; tool_calls?: OllamaToolCall[] };
   done?: boolean;
   error?: string;
   total_duration?: number;
   prompt_eval_count?: number;
   eval_count?: number;
   eval_duration?: number;
+  load_duration?: number;
+  prompt_eval_duration?: number;
+  done_reason?: string;
+}
+
+export interface OllamaMessage {
+  role: string;
+  content: string;
+  tool_calls?: OllamaToolCall[];
+  tool_name?: string;
 }
 
 export interface OllamaChatRequest {
   model: string;
-  messages: { role: string; content: string }[];
+  messages: OllamaMessage[];
   options?: { temperature?: number };
   think?: boolean;
+  tools?: unknown[];
 }
 
 export class OllamaHttpError extends Error {

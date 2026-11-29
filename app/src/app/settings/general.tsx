@@ -1,13 +1,14 @@
 // Ekran "Generale" (kao u screenshotu): početni ekran, izgled i boja, nadimak, jezik,
 // automatska ispravka i haptički odgovor. Izbori se odmah čuvaju.
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View, Pressable as RNPressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LANGUAGES, useI18n, type Language, type TKey } from '@/i18n';
 import { useActionSheet } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
 import { getFlag, getNickname, setFlag, setNickname, type AppearanceMode } from '@/storage/settings';
+import { Ionicons } from '@expo/vector-icons';
 import {
   InputRow,
   Row,
@@ -35,23 +36,8 @@ export default function GeneralSettings() {
   const [nickname, setNicknameState] = useState(getNickname());
   const [autocorrect, setAutocorrect] = useState(getFlag('autocorrect', true));
   const [haptics, setHaptics] = useState(getFlag('haptics', true));
+  const [sticky, setSticky] = useState(getFlag('toastSticky', false));
 
-  const appearanceKeys: Record<AppearanceMode, TKey> = {
-    system: 'themeSystem',
-    light: 'themeLight',
-    dark: 'themeDark',
-  };
-
-  const pickAppearance = () => {
-    sheet.show({
-      title: t('generalAppearance'),
-      cancelText: t('cancel'),
-      items: (['system', 'light', 'dark'] as AppearanceMode[]).map((m) => ({
-        label: t(appearanceKeys[m]),
-        onPress: () => setMode(m),
-      })),
-    });
-  };
 
   const pickLanguage = () => {
     sheet.show({
@@ -73,7 +59,7 @@ export default function GeneralSettings() {
         </Section>
 
         <Section>
-          <Row label={t('generalAppearance')} value={t(appearanceKeys[mode])} onPress={pickAppearance} />
+          <ThemeRow mode={mode} onChange={setMode} label={t('generalAppearance')} />
           <Row label={t('generalAccent')} value={t('accentBlue')} disabled last />
         </Section>
 
@@ -103,6 +89,18 @@ export default function GeneralSettings() {
           />
         </Section>
 
+        <Section footer={t('toastStickyHint')}>
+          <ToggleRow
+            label={t('toastSticky')}
+            value={sticky}
+            last
+            onChange={(v) => {
+              setSticky(v);
+              setFlag('toastSticky', v);
+            }}
+          />
+        </Section>
+
         <Section>
           <ToggleRow
             label={t('generalHaptics')}
@@ -115,6 +113,45 @@ export default function GeneralSettings() {
           />
         </Section>
       </ScrollView>
+    </View>
+  );
+}
+
+// Red "Tema" sa tri ikonice (sistem, svijetla, tamna), kao na slici 7.
+function ThemeRow({ mode, onChange, label }: { mode: AppearanceMode; onChange: (m: AppearanceMode) => void; label: string }) {
+  const { colors } = useTheme();
+  const styles = useSettingsStyles();
+  const options: { key: AppearanceMode; icon: 'desktop-outline' | 'sunny-outline' | 'moon-outline' }[] = [
+    { key: 'system', icon: 'desktop-outline' },
+    { key: 'light', icon: 'sunny-outline' },
+    { key: 'dark', icon: 'moon-outline' },
+  ];
+  return (
+    <View style={[styles.rowWrap, styles.rowBorder]}>
+      <View style={[styles.row, { justifyContent: 'space-between' }]}>
+        <Text style={styles.rowLabel}>{label}</Text>
+        <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceHigh, borderRadius: 999, padding: 3 }}>
+          {options.map((o) => {
+            const active = mode === o.key;
+            return (
+              <RNPressable
+                key={o.key}
+                onPress={() => onChange(o.key)}
+                accessibilityLabel={o.key}
+                style={{
+                  width: 34,
+                  height: 30,
+                  borderRadius: 999,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: active ? colors.bg : 'transparent',
+                }}>
+                <Ionicons name={o.icon} size={17} color={active ? colors.text : colors.textSecondary} />
+              </RNPressable>
+            );
+          })}
+        </View>
+      </View>
     </View>
   );
 }

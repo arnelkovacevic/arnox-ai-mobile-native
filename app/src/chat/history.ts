@@ -7,20 +7,20 @@ export const HISTORY_MAX_MESSAGES = 20;
 export const HISTORY_MAX_CHARS = 30000;
 
 // Pretvara poruke iz baze u ture za server: najnovije, bez praznih, u granicama limita.
-export function buildHistory(messages: Message[]): ChatTurn[] {
+export function buildHistory(messages: Message[], maxChars: number = HISTORY_MAX_CHARS): ChatTurn[] {
   const turns: ChatTurn[] = messages
     .filter((m) => m.content.trim().length > 0)
     .map((m) => ({ role: m.role === 'bot' ? 'assistant' : 'user', content: m.content }) as ChatTurn);
 
   let recent = turns.slice(-HISTORY_MAX_MESSAGES);
   let total = recent.reduce((sum, t) => sum + t.content.length, 0);
-  while (recent.length > 1 && total > HISTORY_MAX_CHARS) {
+  while (recent.length > 1 && total > maxChars) {
     total -= recent[0].content.length;
     recent = recent.slice(1);
   }
   // Pojedinačna poruka može biti duža od limita (teoretski): tada se skraćuje s kraja.
-  if (recent.length === 1 && recent[0].content.length > HISTORY_MAX_CHARS) {
-    recent = [{ ...recent[0], content: recent[0].content.slice(0, HISTORY_MAX_CHARS) }];
+  if (recent.length === 1 && recent[0].content.length > maxChars) {
+    recent = [{ ...recent[0], content: recent[0].content.slice(0, maxChars) }];
   }
   return recent;
 }
@@ -36,6 +36,8 @@ export type ErrorKey =
   | 'errTooLarge'
   | 'errInvalidRequest'
   | 'errStreamBroken'
+  | 'errToolsUnsupported'
+  | 'errToolLimit'
   | 'serverNotConfigured'
   | 'testNoToken'
   | 'errorGeneric';
@@ -68,6 +70,10 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errInvalidRequest';
     case 'stream_broken':
       return 'errStreamBroken';
+    case 'tools_unsupported':
+      return 'errToolsUnsupported';
+    case 'tool_limit':
+      return 'errToolLimit';
     default:
       return 'errorGeneric';
   }

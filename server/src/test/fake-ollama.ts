@@ -2,7 +2,18 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-export type FakeMode = 'ok' | 'down' | 'show-fails' | 'chat-ok' | 'chat-missing' | 'chat-hang' | 'chat-error';
+export type FakeMode =
+  | 'ok'
+  | 'down'
+  | 'show-fails'
+  | 'chat-ok'
+  | 'chat-missing'
+  | 'chat-hang'
+  | 'chat-error'
+  | 'tools-calc'
+  | 'tools-unknown'
+  | 'tools-loop'
+  | 'tools-confirm';
 
 export interface FakeOllama {
   url: string;
@@ -14,7 +25,7 @@ export interface FakeOllama {
 }
 
 const CAPABILITIES: Record<string, string[]> = {
-  'alfa:1b': ['completion', 'tools'],
+  'alfa:1b': ['completion', 'tools', 'thinking'],
   'beta:2b': ['completion', 'vision'],
 };
 
@@ -40,7 +51,35 @@ export async function startFakeOllama(): Promise<FakeOllama> {
       let raw = '';
       req.on('data', (chunk) => (raw += chunk));
       req.on('end', () => {
-        chatBodies.push(JSON.parse(raw || '{}'));
+        const parsedBody = JSON.parse(raw || '{}') as { messages?: { role: string }[] };
+        chatBodies.push(parsedBody);
+        const lastRole = parsedBody.messages?.[parsedBody.messages.length - 1]?.role;
+        // Simulacija poziva alata: tools-* modovi.
+        if (mode.startsWith('tools-')) {
+          const toolCall = (name: string, args: unknown) => {
+            res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+            res.end(
+              JSON.stringify({
+                message: { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] },
+                done: true,
+                eval_count: 1,
+              }) + '\n'
+            );
+          };
+          const text = (content: string) => {
+            res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+            res.end(
+              [
+                JSON.stringify({ message: { role: 'assistant', content }, done: false }),
+                JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, eval_count: 2 }),
+              ].join('\n') + '\n'
+            );
+          };
+          if (mode === 'tools-calc') return lastRole === 'tool' ? text('Rezultat je 391.') : toolCall('calc', { expression: '17 * 23' });
+          if (mode === 'tools-unknown') return lastRole === 'tool' ? text('Nema alata.') : toolCall('nope', {});
+          if (mode === 'tools-loop') return toolCall('now', {});
+          if (mode === 'tools-confirm') return lastRole === 'tool' ? text('Gotovo.') : toolCall('danger', { note: 'x' });
+        }
         if (mode === 'chat-missing') return send(404, { error: "model 'x' not found" });
         if (mode === 'chat-error') return send(500, { error: 'boom' });
         if (mode === 'chat-hang') {

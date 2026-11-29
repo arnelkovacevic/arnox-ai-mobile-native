@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { fetch as expoFetch } from 'expo/fetch';
-import { ChatError, streamChat } from '@/api/chat';
+import { ChatError, respondToolConfirm, streamChat } from '@/api/chat';
 
 // Mock za expo/fetch: vraća odgovor čije se tijelo šalje po dijelovima (kao SSE na mreži).
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
@@ -37,13 +37,14 @@ describe('streamChat (klijent)', () => {
     const got: string[] = [];
     const out = await streamChat({ ...BASE, signal: new AbortController().signal, onToken: (t) => got.push(t) });
 
-    expect(out).toBe('done');
+    expect(out.outcome).toBe('done');
+    expect(out.done?.completion_tokens).toBeUndefined();
     expect(got.join('')).toBe('Zdravo');
     const [url, init] = mockFetch.mock.calls[0];
     expect(url).toBe('http://127.0.0.1:8787/chat');
     expect(init.method).toBe('POST');
     expect(init.headers.Authorization).toBe('Bearer tok');
-    expect(JSON.parse(init.body)).toEqual({ model: 'qwen3.5:4b', messages: BASE.messages });
+    expect(JSON.parse(init.body)).toEqual({ model: 'qwen3.5:4b', messages: BASE.messages, think: false, tools: false });
     // Token nikad u URL-u.
     expect(url).not.toContain('tok');
   });
@@ -88,7 +89,7 @@ describe('streamChat (klijent)', () => {
       return { ok: true, status: 200, body } as unknown as Response;
     });
     const out = await streamChat({ ...BASE, signal: controller.signal, onToken: () => undefined });
-    expect(out).toBe('aborted');
+    expect(out.outcome).toBe('aborted');
   });
 
   it('mrežna greška daje network', async () => {
@@ -96,5 +97,48 @@ describe('streamChat (klijent)', () => {
     await expect(
       streamChat({ ...BASE, signal: new AbortController().signal, onToken: () => undefined })
     ).rejects.toMatchObject({ code: 'network' });
+  });
+
+  it('alati: događaji tool_call, tool_result i confirm_required se prosljeđuju; tools ide u zahtjevu', async () => {
+    mockFetch.mockResolvedValue(
+      sseResponse([
+        'event: tool_call\ndata: {"id":"c1","name":"calc","arguments":{"expression":"17 * 23"}}\n\n',
+        'event: tool_result\ndata: {"id":"c1","name":"calc","ok":true,"result":{"value":391},"duration_ms":2}\n\n',
+        'event: confirm_required\ndata: {"id":"c2","name":"danger","arguments":{}}\n\n',
+        'event: token\ndata: {"text":"391"}\n\nevent: done\ndata: {"model":"m"}\n\n',
+      ])
+    );
+    const calls: string[] = [];
+    const out = await streamChat({
+      ...BASE,
+      tools: true,
+      signal: new AbortController().signal,
+      onToken: () => undefined,
+      onToolCall: (e) => calls.push(`call:${e.name}`),
+      onToolResult: (e) => calls.push(`result:${e.ok}:${e.duration_ms}`),
+      onConfirmRequired: (e) => calls.push(`confirm:${e.id}`),
+    });
+    expect(out.outcome).toBe('done');
+    expect(calls).toEqual(['call:calc', 'result:true:2', 'confirm:c2']);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).tools).toBe(true);
+  });
+
+  it('model bez podrške za alate (400 tools_unsupported) daje ChatError tools_unsupported', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: 'tools_unsupported' }),
+    } as unknown as Response);
+    await expect(
+      streamChat({ ...BASE, tools: true, signal: new AbortController().signal, onToken: () => undefined })
+    ).rejects.toMatchObject({ code: 'tools_unsupported' });
+  });
+
+  it('odgovor na potvrdu šalje id i odluku, i vraća uspjeh', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200 } as unknown as Response);
+    expect(await respondToolConfirm('http://x:1', 'tok', 'abc-1', true)).toBe(true);
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe('http://x:1/tool/confirm');
+    expect(JSON.parse(init.body)).toEqual({ id: 'abc-1', approve: true });
   });
 });

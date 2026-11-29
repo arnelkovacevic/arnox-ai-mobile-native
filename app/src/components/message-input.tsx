@@ -1,7 +1,7 @@
-// Polje za unos u obliku pilule. Dok odgovor stiže, desno je dugme Stop (zaustavlja zahtjev).
-// Glas (mikrofon i talasasto dugme) je prikazan ali nije aktivan do M9. Prilozi nisu u M3.
+// Polje za unos u obliku pilule. Kontrolisano iz ekrana (može se puniti prijedlozima i uređivanjem).
+// Dok odgovor traje: desno je dugme Stop. Glas je prikazan ali nije aktivan do M9. Prilozi nisu u M5.
 import { useEffect, useMemo, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,18 +10,21 @@ import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 
 interface Props {
-  onSend: (text: string) => void;
+  value: string;
+  onChangeText: (text: string) => void;
+  onSend: () => void;
   onStop: () => void;
   busy?: boolean;
+  editing?: boolean;
+  onCancelEdit?: () => void;
 }
 
-export function MessageInput({ onSend, onStop, busy = false }: Props) {
-  const [message, setMessage] = useState('');
+export function MessageInput({ value, onChangeText, onSend, onStop, busy = false, editing = false, onCancelEdit }: Props) {
   const { bottom } = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const hasText = message.trim().length > 0;
+  const hasText = value.trim().length > 0;
 
   // Kad je tastatura otvorena, donji razmak je mali (unos ide tačno iznad tastature).
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -34,17 +37,19 @@ export function MessageInput({ onSend, onStop, busy = false }: Props) {
     };
   }, []);
 
-  const send = () => {
-    if (!hasText || busy) return;
-    onSend(message);
-    setMessage('');
-  };
-
   return (
     <BlurView
       intensity={60}
       tint={scheme === 'dark' ? 'dark' : 'light'}
       style={{ paddingBottom: keyboardOpen ? 8 : bottom + 8, paddingTop: 8 }}>
+      {editing ? (
+        <View style={styles.editRow}>
+          <Text style={styles.editText}>{t('editingHint')}</Text>
+          <Pressable onPress={onCancelEdit} hitSlop={8} accessibilityLabel={t('cancel')}>
+            <Ionicons name="close" size={18} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+      ) : null}
       <View style={styles.pill}>
         <Pressable style={styles.plus} disabled accessibilityLabel={t('voiceSoon')}>
           <Ionicons name="add" size={22} color={colors.textSecondary} />
@@ -54,8 +59,8 @@ export function MessageInput({ onSend, onStop, busy = false }: Props) {
           placeholder={t('messagePlaceholder')}
           placeholderTextColor={colors.textSecondary}
           style={styles.input}
-          value={message}
-          onChangeText={setMessage}
+          value={value}
+          onChangeText={onChangeText}
           multiline
         />
 
@@ -64,7 +69,7 @@ export function MessageInput({ onSend, onStop, busy = false }: Props) {
             <Ionicons name="stop" size={18} color={colors.accentText} />
           </Pressable>
         ) : hasText ? (
-          <Pressable style={styles.sendButton} onPress={send} accessibilityLabel={t('send')}>
+          <Pressable style={styles.sendButton} onPress={onSend} accessibilityLabel={t('send')}>
             <Ionicons name="arrow-up" size={20} color={colors.accentText} />
           </Pressable>
         ) : (
@@ -84,6 +89,23 @@ export function MessageInput({ onSend, onStop, busy = false }: Props) {
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
+    editRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginHorizontal: 16,
+      marginBottom: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: Radius.pill,
+      backgroundColor: c.surfaceHigh,
+    },
+    editText: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+      flex: 1,
+      marginRight: 8,
+    },
     pill: {
       flexDirection: 'row',
       alignItems: 'center',

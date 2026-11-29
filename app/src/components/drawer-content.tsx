@@ -1,6 +1,7 @@
-// Sadržaj drawera, u stilu screenshota: naslov i pretraga, stavke s ikonama, lista nedavnih,
-// plava pilula "Novi chat" i avatar za postavke.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+// Sidebar u stilu screenshota: brend i pretraga, navigacija (Nuova chat, Hub modela, Progetti,
+// Libreria, Immagini, Addestra, Altro), lista razgovora po datumu i dugme za postavke dole.
+// Stavke koje još nisu aktivne otvaraju poruku "Uskoro" (frontend je pripremljen).
+import { useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react';
 import { Image, Pressable, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,13 +16,15 @@ import {
 } from '@/db/conversations';
 import { groupConversations, type SectionKey } from '@/chat/grouping';
 import { Radius, Type, type Palette } from '@/constants/tokens';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
 import { useActionSheet, useCallWithToast, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
 
 const brandMark = require('@/assets/images/logo.png');
 
-const SECTION_TITLE: Record<SectionKey, 'sectionPinned' | 'sectionToday' | 'sectionYesterday' | 'sectionEarlier'> = {
+type IconName = ComponentProps<typeof Ionicons>['name'];
+
+const SECTION_TITLE: Record<SectionKey, TKey> = {
   pinned: 'sectionPinned',
   today: 'sectionToday',
   yesterday: 'sectionYesterday',
@@ -110,12 +113,23 @@ export function DrawerContent() {
       title: item.title,
       cancelText: t('cancel'),
       items: [
-        { label: item.pinned ? t('unpin') : t('pin'), onPress: () => onTogglePin(item) },
-        { label: t('rename'), onPress: () => onRename(item) },
-        { label: t('delete'), onPress: () => onDelete(item), destructive: true },
+        { label: item.pinned ? t('unpin') : t('pin'), onPress: () => void onTogglePin(item) },
+        { label: t('rename'), onPress: () => void onRename(item) },
+        { label: t('delete'), onPress: () => void onDelete(item), destructive: true },
       ],
     });
   };
+
+  // Navigacijske stavke: aktivne vode na rutu, ostale su "uskoro".
+  const nav: { key: TKey; icon: IconName; onPress: () => void }[] = [
+    { key: 'newChat', icon: 'create-outline', onPress: () => router.push('/new') },
+    { key: 'navHub', icon: 'grid-outline', onPress: () => router.push('/hub') },
+    { key: 'navProjects', icon: 'folder-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navLibrary', icon: 'library-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navImages', icon: 'image-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navTrain', icon: 'flask-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navMore', icon: 'ellipsis-horizontal', onPress: () => toast.show(t('comingSoonText')) },
+  ];
 
   return (
     <View style={[styles.container, { paddingTop: top + 8 }]}>
@@ -124,12 +138,14 @@ export function DrawerContent() {
           <Image source={brandMark} style={styles.brandMark} />
           <Text style={styles.brand}>{t('appName')}</Text>
         </View>
-        <Pressable
-          style={styles.roundButton}
-          onPress={() => setSearchOpen((v) => !v)}
-          accessibilityLabel={t('searchPlaceholder')}>
-          <Ionicons name="search" size={20} color={colors.icon} />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            style={styles.roundButton}
+            onPress={() => setSearchOpen((v) => !v)}
+            accessibilityLabel={t('searchPlaceholder')}>
+            <Ionicons name="search" size={18} color={colors.icon} />
+          </Pressable>
+        </View>
       </View>
 
       {searchOpen && (
@@ -144,20 +160,19 @@ export function DrawerContent() {
         />
       )}
 
-      <Pressable style={styles.item} onPress={() => router.push('/settings')}>
-        <Ionicons name="settings-outline" size={22} color={colors.icon} />
-        <Text style={styles.itemText}>{t('settings')}</Text>
-      </Pressable>
-      <Pressable style={styles.item} onPress={() => router.push('/settings')}>
-        <Ionicons name="color-palette-outline" size={22} color={colors.icon} />
-        <Text style={styles.itemText}>{t('drawerAppearance')}</Text>
-      </Pressable>
-
-      <View style={styles.separator} />
+      <View style={styles.nav}>
+        {nav.map((item) => (
+          <Pressable key={item.key} style={styles.navItem} onPress={item.onPress}>
+            <Ionicons name={item.icon} size={20} color={colors.icon} />
+            <Text style={styles.navText}>{t(item.key)}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       <SectionList
         sections={sections}
         keyExtractor={(item) => String(item.id)}
+        ListHeaderComponent={<Text style={styles.recents}>{t('recentsTitle')}</Text>}
         renderSectionHeader={({ section }) => <Text style={styles.section}>{section.title}</Text>}
         ListEmptyComponent={
           <Text style={styles.empty}>{query.trim() ? t('searchEmpty') : t('emptyChats')}</Text>
@@ -183,13 +198,16 @@ export function DrawerContent() {
         stickySectionHeadersEnabled={false}
       />
 
-      <View style={[styles.footer, { paddingBottom: bottom + 12 }]}>
-        <Pressable style={styles.newChat} onPress={() => router.push('/new')}>
-          <Ionicons name="create-outline" size={20} color={colors.accentText} />
-          <Text style={styles.newChatText}>{t('newChat')}</Text>
-        </Pressable>
-        <Pressable style={styles.avatar} onPress={() => router.push('/settings')}>
+      <View style={[styles.footer, { paddingBottom: bottom + 10 }]}>
+        <View style={styles.avatar}>
           <Text style={styles.avatarText}>{t('avatarInitials')}</Text>
+        </View>
+        <View style={styles.footerText}>
+          <Text style={styles.footerName}>{t('appName')}</Text>
+          <Text style={styles.footerSub}>{t('serverRow')}</Text>
+        </View>
+        <Pressable style={styles.gear} onPress={() => router.push('/settings')} accessibilityLabel={t('settings')}>
+          <Ionicons name="settings-outline" size={22} color={colors.icon} />
         </Pressable>
       </View>
     </View>
@@ -206,8 +224,8 @@ function makeStyles(c: Palette) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 20,
-      paddingBottom: 12,
+      paddingHorizontal: 16,
+      paddingBottom: 10,
     },
     brandRow: {
       flexDirection: 'row',
@@ -220,15 +238,18 @@ function makeStyles(c: Palette) {
       borderRadius: 8,
     },
     brand: {
-      fontSize: Type.large,
+      fontSize: 17,
       fontWeight: '700',
       color: c.text,
     },
+    headerActions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
     roundButton: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor: c.surface,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -242,40 +263,47 @@ function makeStyles(c: Palette) {
       color: c.text,
       fontSize: Type.body,
     },
-    item: {
+    nav: {
+      paddingHorizontal: 8,
+      paddingBottom: 6,
+    },
+    navItem: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 14,
-      paddingHorizontal: 22,
-      height: 48,
+      height: 42,
+      paddingHorizontal: 12,
+      borderRadius: 12,
     },
-    itemText: {
+    navText: {
       fontSize: Type.body,
       color: c.text,
       fontWeight: '500',
     },
-    separator: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: c.separator,
-      marginHorizontal: 20,
-      marginVertical: 12,
+    recents: {
+      fontSize: Type.small,
+      color: c.textSecondary,
+      paddingHorizontal: 22,
+      marginTop: 8,
+      marginBottom: 2,
     },
     section: {
       fontSize: Type.small,
       color: c.textSecondary,
       paddingHorizontal: 22,
-      marginBottom: 6,
+      marginTop: 10,
+      marginBottom: 4,
     },
     list: {
-      paddingHorizontal: 12,
-      paddingBottom: 12,
+      paddingHorizontal: 10,
+      paddingBottom: 10,
     },
     chatRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       borderRadius: 12,
-      paddingVertical: 12,
+      paddingVertical: 10,
       paddingHorizontal: 12,
       gap: 8,
     },
@@ -296,37 +324,42 @@ function makeStyles(c: Palette) {
     footer: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 12,
       paddingHorizontal: 16,
       paddingTop: 10,
-      gap: 12,
-    },
-    newChat: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      height: 50,
-      borderRadius: Radius.pill,
-      backgroundColor: c.accent,
-    },
-    newChatText: {
-      color: c.accentText,
-      fontSize: Type.body,
-      fontWeight: '600',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.separator,
     },
     avatar: {
-      width: 50,
-      height: 50,
-      borderRadius: 25,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       backgroundColor: c.avatar,
       alignItems: 'center',
       justifyContent: 'center',
     },
     avatarText: {
       color: '#FFFFFF',
+      fontSize: Type.small,
+      fontWeight: '700',
+    },
+    footerText: {
+      flex: 1,
+    },
+    footerName: {
+      color: c.text,
       fontSize: Type.body,
       fontWeight: '600',
+    },
+    footerSub: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+    },
+    gear: {
+      width: 40,
+      height: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
   });
 }

@@ -16,6 +16,7 @@ function ThemedStack() {
       <Stack screenOptions={{ contentStyle: { backgroundColor: colors.bg } }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
+        <Stack.Screen name="hub" options={{ headerShown: false, presentation: 'card' }} />
         {/* Postavke su obični ekran (ne native modal): RN overlay-i (dijalog, toast, izbornik)
             ostaju vidljivi i reagују na dodir. Kao native modal mogli su ostati ispod ekrana. */}
         <Stack.Screen name="settings" options={{ headerShown: false, presentation: 'card' }} />

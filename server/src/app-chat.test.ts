@@ -97,6 +97,8 @@ test('POST /chat: SSE tokeni i done, redovi preko chunkova spojeni', async () =>
     assert.equal(done.data.model, 'alfa:1b');
     assert.equal(done.data.prompt_tokens, 7);
     assert.equal(done.data.completion_tokens, 2);
+    assert.equal(done.data.done_reason, 'stop');
+    assert.equal(done.data.eval_ms, null);
     // Sadržaj poruke ne ide u log.
     assert.ok(!logs.join('\n').includes('zdravo'));
     assert.ok(logs.some((l) => l.startsWith('POST /chat 200')));

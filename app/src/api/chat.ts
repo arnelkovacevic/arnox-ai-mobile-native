@@ -17,6 +17,8 @@ export type ChatErrorCode =
   | 'timeout'
   | 'network'
   | 'stream_broken'
+  | 'tools_unsupported'
+  | 'tool_limit'
   | 'server_error';
 
 export class ChatError extends Error {
@@ -30,7 +32,7 @@ export class ChatError extends Error {
 }
 
 export interface ChatTurn {
-  role: 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
@@ -39,11 +41,50 @@ export interface StreamOptions {
   token: string;
   model: string;
   messages: ChatTurn[];
+  // Razmišljanje modela (samo ako model to podržava). Podrazumijevano isključeno.
+  think?: boolean;
+  // Alati (samo ako model to podržava).
+  tools?: boolean;
+  onToolCall?: (ev: ToolCallEvent) => void;
+  onToolResult?: (ev: ToolResultEvent) => void;
+  onConfirmRequired?: (ev: ToolCallEvent) => void;
   signal: AbortSignal;
   onToken: (text: string) => void;
 }
 
 export type StreamOutcome = 'done' | 'aborted';
+
+export interface ToolCallEvent {
+  id: string;
+  name: string;
+  arguments: unknown;
+}
+
+export interface ToolResultEvent {
+  id: string;
+  name: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  duration_ms: number;
+}
+
+// Metrike koje server šalje u done događaju (bez sadržaja).
+export interface DoneMeta {
+  model?: string;
+  total_ms?: number;
+  load_ms?: number | null;
+  prompt_eval_ms?: number | null;
+  eval_ms?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  done_reason?: string;
+}
+
+export interface StreamResult {
+  outcome: StreamOutcome;
+  done?: DoneMeta;
+}
 
 function statusToCode(status: number): ChatErrorCode {
   if (status === 401) return 'unauthorized';
@@ -55,7 +96,7 @@ function statusToCode(status: number): ChatErrorCode {
 }
 
 // Šalje jedan zahtjev i čita SSE tok. Vraća 'aborted' ako je korisnik zaustavio odgovor.
-export async function streamChat(options: StreamOptions): Promise<StreamOutcome> {
+export async function streamChat(options: StreamOptions): Promise<StreamResult> {
   const { serverUrl, token, model, messages, signal, onToken } = options;
 
   let res: Response;
@@ -67,15 +108,22 @@ export async function streamChat(options: StreamOptions): Promise<StreamOutcome>
         Accept: 'text/event-stream',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ model, messages }),
+      body: JSON.stringify({ model, messages, think: options.think === true, tools: options.tools === true }),
       signal,
     });
   } catch {
-    if (signal.aborted) return 'aborted';
+    if (signal.aborted) return { outcome: 'aborted' };
     throw new ChatError('network');
   }
 
-  if (!res.ok) throw new ChatError(statusToCode(res.status));
+  if (!res.ok) {
+    let code = statusToCode(res.status);
+    if (res.status === 400) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (body.error === 'tools_unsupported') code = 'tools_unsupported';
+    }
+    throw new ChatError(code);
+  }
   if (!res.body) throw new ChatError('stream_broken');
 
   const reader = res.body.getReader();
@@ -90,7 +138,7 @@ export async function streamChat(options: StreamOptions): Promise<StreamOutcome>
   // Stop je pritisnut dok je zahtjev još bio u toku: ne čitamo ništa.
   if (signal.aborted) {
     onAbort();
-    return 'aborted';
+    return { outcome: 'aborted' };
   }
 
   try {
@@ -102,9 +150,15 @@ export async function streamChat(options: StreamOptions): Promise<StreamOutcome>
         if (event.event === 'token') {
           const payload = JSON.parse(event.data) as { text?: unknown };
           if (typeof payload.text === 'string') onToken(payload.text);
+        } else if (event.event === 'tool_call') {
+          options.onToolCall?.(JSON.parse(event.data) as ToolCallEvent);
+        } else if (event.event === 'tool_result') {
+          options.onToolResult?.(JSON.parse(event.data) as ToolResultEvent);
+        } else if (event.event === 'confirm_required') {
+          options.onConfirmRequired?.(JSON.parse(event.data) as ToolCallEvent);
         } else if (event.event === 'done') {
           finished = true;
-          return 'done';
+          return { outcome: 'done', done: JSON.parse(event.data) as DoneMeta };
         } else if (event.event === 'error') {
           const payload = JSON.parse(event.data) as { code?: string; params?: Record<string, string> };
           throw new ChatError(toErrorCode(payload.code), payload.params ?? {});
@@ -113,14 +167,14 @@ export async function streamChat(options: StreamOptions): Promise<StreamOutcome>
     }
   } catch (err) {
     if (err instanceof ChatError) throw err;
-    if (signal.aborted) return 'aborted';
+    if (signal.aborted) return { outcome: 'aborted' };
     throw new ChatError('network');
   } finally {
     signal.removeEventListener('abort', onAbort);
     if (!finished) reader.cancel().catch(() => undefined);
   }
 
-  if (signal.aborted) return 'aborted';
+  if (signal.aborted) return { outcome: 'aborted' };
   throw new ChatError('stream_broken');
 }
 
@@ -130,8 +184,28 @@ function toErrorCode(code: string | undefined): ChatErrorCode {
     case 'ollama_unavailable':
     case 'ollama_error':
     case 'timeout':
+    case 'tool_limit':
       return code;
     default:
       return 'server_error';
+  }
+}
+
+// Odgovor korisnika na potvrdu alata (POST /tool/confirm). Vraća true ako je server prihvatio.
+export async function respondToolConfirm(
+  serverUrl: string,
+  token: string,
+  id: string,
+  approve: boolean
+): Promise<boolean> {
+  try {
+    const res = await expoFetch(`${serverUrl}/tool/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ id, approve }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }

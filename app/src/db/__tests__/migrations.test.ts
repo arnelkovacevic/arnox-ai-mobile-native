@@ -81,3 +81,21 @@ describe('migrateDb', () => {
     expect(rows.map((r) => r.title)).toEqual(['Trajan']);
   });
 });
+
+describe('migracija v4 (sistemski prompt)', () => {
+  it('baza verzije 3 s razgovorima ostaje čitljiva i dobija system_prompt', async () => {
+    const db = await openTestDb();
+    await migrateDb(db, 3);
+    await db.runAsync("INSERT INTO conversations (title, model) VALUES ('Stari', 'qwen3.5:4b')");
+    await db.runAsync("INSERT INTO messages (conversation_id, role, content) VALUES (1, 'user', 'pozdrav')");
+
+    await migrateDb(db);
+
+    const rows = await db.getAllAsync<{ title: string; model: string; system_prompt: string }>(
+      'SELECT title, model, system_prompt FROM conversations'
+    );
+    expect(rows).toEqual([{ title: 'Stari', model: 'qwen3.5:4b', system_prompt: '' }]);
+    const msgs = await db.getAllAsync<{ content: string }>('SELECT content FROM messages');
+    expect(msgs.map((m) => m.content)).toEqual(['pozdrav']);
+  });
+});

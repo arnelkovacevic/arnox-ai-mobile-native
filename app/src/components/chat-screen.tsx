@@ -1,6 +1,7 @@
-// Ekran razgovora: gornja traka, lista poruka (FlatList), pokazatelj "model razmišlja",
-// streaming odgovor i unos sa dugmetom Stop. Logika slanja je u useChat.
-import { useCallback, useMemo, useRef } from 'react';
+// Ekran razgovora u stilu screenshota: gornja traka (meni, naslov razgovora s izborom, brojač tokena,
+// novi chat), poruke s akcijama (kopiraj, ponovo generiši, obriši, još), donji unos i red sa
+// pretragom/alatima (uskoro) i nazivom modela. Dugi pritisak na korisničku poruku: uredi, obriši, riavvolgi.
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -8,21 +9,31 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
 import { useRouter, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Layout, Type, Radius, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import type { Message } from '@/utils/interfaces';
+import type { MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
+import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
+import { ToolCard } from '@/components/tool-card';
+import { MessageDetails } from '@/components/message-details';
 import { MessageInput } from '@/components/message-input';
-import { useToast } from '@/components/overlays';
+import { useActionSheet, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
+import { getServerUrl } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+import { fetchModels } from '@/api/models';
 
 const logo = require('@/assets/images/logo.png');
 
@@ -34,22 +45,214 @@ export function ChatScreen({ chatId }: Props) {
   const router = useRouter();
   const navigation = useNavigation();
   const toast = useToast();
-  const { t } = useI18n();
-  const { top } = useSafeAreaInsets();
+  const dialog = useDialog();
+  const sheet = useActionSheet();
+  const { t, tList } = useI18n();
+  const { top, bottom } = useSafeAreaInsets();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const listRef = useRef<FlatList<Message>>(null);
 
+  const [draft, setDraft] = useState('');
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [details, setDetails] = useState<MessageMeta | null>(null);
+
   const onChatCreated = useCallback((id: number) => router.replace(`/chat/${id}`), [router]);
   const onNotice = useCallback((message: string, kind: 'info' | 'error') => toast.show(message, kind), [toast]);
 
-  const { messages, phase, streamText, model, send, stop } = useChat({ chatId, onChatCreated, onNotice });
+  // Potvrda za alat koji traži odobrenje (naš dijalog).
+  const onConfirmRequest = useCallback(
+    (name: string, args: unknown) =>
+      dialog.confirm({
+        title: t('toolConfirmTitle'),
+        message: t('toolConfirmBody', { name }) + (args ? `\n${JSON.stringify(args)}` : ''),
+        confirmText: t('toolConfirmApprove'),
+        cancelText: t('toolConfirmDeny'),
+      }),
+    [dialog, t]
+  );
+
+  const chat = useChat({ chatId, onChatCreated, onNotice, onConfirmRequest });
+  const { title, messages, phase, streamText, model, contextTokens, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools } = chat;
   const busy = phase !== 'idle';
   const empty = messages.length === 0 && !busy;
+  const lastBotId = [...messages].reverse().find((m) => m.role === 'bot')?.id;
+  const labels = { user: t('chatUserLabel'), assistant: t('chatAssistantLabel') };
 
   const openMenu = () => {
     // Ekran je unutar drawera, pa navigacija ima openDrawer().
     (navigation as unknown as { openDrawer?: () => void }).openDrawer?.();
+  };
+
+  const copyText = async (text: string) => {
+    await Clipboard.setStringAsync(text);
+    toast.show(t('chatCopied'));
+  };
+
+  // Dijeljenje: native share sheet; na webu se kopira.
+  const shareOrCopy = async (text: string, doneMessage: string) => {
+    if (Platform.OS === 'web') {
+      await Clipboard.setStringAsync(text);
+      toast.show(doneMessage);
+      return;
+    }
+    await Share.share({ message: text }).catch(() => undefined);
+  };
+
+  const exportConversation = () => {
+    const md = conversationToMarkdown(title, messages, labels);
+    return shareOrCopy(md, t('exportCopied'));
+  };
+
+  const startEdit = (message: Message) => {
+    if (message.id === undefined) return;
+    setEditingId(message.id);
+    setDraft(message.content);
+  };
+
+  // Korisnička poruka: uredi, obriši, riavvolgi (vrati tekst u polje i obriši sve od nje).
+  const onUserLongPress = (message: Message) => {
+    if (message.id === undefined) return;
+    const id = message.id;
+    sheet.show({
+      cancelText: t('cancel'),
+      items: [
+        { label: t('actEdit'), onPress: () => startEdit(message) },
+        { label: t('actDelete'), onPress: () => void confirmDeleteMessage(id), destructive: true },
+        {
+          label: t('actRewind'),
+          onPress: () => {
+            void chat.rewind(id).then((text) => {
+              if (text !== null) {
+                setEditingId(null);
+                setDraft(text);
+              }
+            });
+          },
+        },
+      ],
+    });
+  };
+
+  // Akcije ispod odgovora modela.
+  const onBotCopy = (message: Message) => void copyText(message.content);
+  const onBotRegenerate = () => void chat.regenerate();
+  // Brisanje poruke uvijek traži potvrdu.
+  const confirmDeleteMessage = async (id: number) => {
+    const ok = await dialog.confirm({
+      title: t('deleteMessageTitle'),
+      message: t('deleteMessageBody'),
+      confirmText: t('delete'),
+      cancelText: t('cancel'),
+      destructive: true,
+    });
+    if (ok) void chat.removeOne(id);
+  };
+  const onBotDelete = (message: Message) => {
+    if (message.id !== undefined) void confirmDeleteMessage(message.id);
+  };
+  const onBotMore = (message: Message) => {
+    sheet.show({
+      cancelText: t('cancel'),
+      items: [
+        {
+          label: t('actDetails'),
+          onPress: () => {
+            if (message.meta) setDetails(message.meta);
+          },
+        },
+        { label: t('actExport'), onPress: () => void exportConversation() },
+      ],
+    });
+  };
+
+  const onSend = () => {
+    const text = draft;
+    setDraft('');
+    if (editingId !== null) {
+      const id = editingId;
+      setEditingId(null);
+      void chat.edit(id, text);
+    } else {
+      void chat.send(text);
+    }
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraft('');
+  };
+
+  const openModelPicker = async () => {
+    const serverUrl = getServerUrl();
+    let token: string | null = null;
+    try {
+      token = await loadToken();
+    } catch {
+      token = null;
+    }
+    if (!serverUrl || !token) {
+      toast.show(t('serverNotConfigured'), 'error');
+      return;
+    }
+    setLoadingModels(true);
+    const result = await fetchModels(serverUrl, token);
+    setLoadingModels(false);
+    if (!result.ok) {
+      toast.show(t('modelsError'), 'error');
+      return;
+    }
+    if (result.models.length === 0) {
+      toast.show(t('noModels'), 'error');
+      return;
+    }
+    sheet.show({
+      title: t('chooseModel'),
+      cancelText: t('cancel'),
+      items: result.models.map((m) => ({
+        label: m.name === model ? `✓ ${m.name}` : m.name,
+        onPress: () => void chat.setModel(m.name),
+      })),
+    });
+  };
+
+  const openPrompt = async () => {
+    const value = await dialog.prompt({
+      title: t('systemPromptTitle'),
+      message: t('systemPromptMessage'),
+      initialValue: chat.systemPrompt,
+      placeholder: t('systemPromptPlaceholder'),
+      confirmText: t('save'),
+      cancelText: t('cancel'),
+    });
+    if (value === null) return;
+    void chat.setPrompt(value);
+  };
+
+  const renameChat = async () => {
+    const name = await dialog.prompt({
+      title: t('renameTitle'),
+      message: t('renamePrompt'),
+      initialValue: title,
+      confirmText: t('save'),
+      cancelText: t('cancel'),
+    });
+    if (!name) return;
+    await chat.rename(name);
+  };
+
+  // Izbornik razgovora (klik na naslov).
+  const openChatOptions = () => {
+    sheet.show({
+      title,
+      cancelText: t('cancel'),
+      items: [
+        { label: t('actRename'), onPress: () => void renameChat() },
+        { label: t('systemPromptItem'), onPress: () => void openPrompt() },
+        { label: t('actExport'), onPress: () => void exportConversation() },
+      ],
+    });
   };
 
   const footer = busy ? (
@@ -59,7 +262,12 @@ export function ChatScreen({ chatId }: Props) {
         <Text style={styles.thinkingText}>{t('chatThinking')}</Text>
       </View>
     ) : (
-      <ChatMessage message={{ role: 'bot', content: streamText }} />
+      <View>
+        {liveTools.map((tool) => (
+          <ToolCard key={tool.callId} tool={tool} />
+        ))}
+        <ChatMessage message={{ role: 'bot', content: streamText }} />
+      </View>
     )
   ) : null;
 
@@ -70,30 +278,52 @@ export function ChatScreen({ chatId }: Props) {
           <Ionicons name="menu" size={22} color={colors.icon} />
         </Pressable>
 
-        <Pressable style={styles.modelPill} onPress={() => router.push('/settings/server')}>
-          <Ionicons name="flash-outline" size={16} color={colors.accent} />
-          <Text style={styles.modelText} numberOfLines={1}>
-            {model}
+        <Pressable style={styles.titlePill} onPress={openChatOptions} disabled={chatId === null && messages.length === 0}>
+          <Text style={styles.titleText} numberOfLines={1}>
+            {title || t('newChat')}
           </Text>
-          <Ionicons name="chevron-down" size={14} color={colors.accent} />
+          <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
         </Pressable>
 
-        <Pressable style={styles.roundButton} onPress={() => router.push('/new')} accessibilityLabel={t('newChat')}>
-          <Ionicons name="create-outline" size={22} color={colors.icon} />
-        </Pressable>
+        <View style={styles.topRight}>
+          {contextTokens > 0 ? <Text style={styles.tokens}>{`${contextTokens} tokens`}</Text> : null}
+          <Pressable style={styles.roundButton} onPress={() => router.push('/new')} accessibilityLabel={t('newChat')}>
+            <Ionicons name="create-outline" size={22} color={colors.icon} />
+          </Pressable>
+        </View>
       </View>
 
       {empty ? (
         <View style={styles.greetingWrap}>
           <Image source={logo} style={styles.logo} />
           <Text style={styles.greeting}>{t('greeting')}</Text>
+          <View style={styles.suggestions}>
+            {tList('suggestions').map((s) => (
+              <Pressable key={s} style={styles.suggestion} onPress={() => setDraft(s)}>
+                <Text style={styles.suggestionText}>{s}</Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
       ) : (
         <FlatList
           ref={listRef}
           style={styles.list}
           data={messages}
-          renderItem={({ item }) => <ChatMessage message={item} />}
+          renderItem={({ item, index }) => (
+            <ChatMessage
+              message={item}
+              isLastBot={item.role === 'bot' && item.id === lastBotId}
+              onLongPress={onUserLongPress}
+              onCopy={onBotCopy}
+              onRegenerate={onBotRegenerate}
+              onDelete={onBotDelete}
+              onMore={onBotMore}
+              onDetails={(m) => {
+                if (m.meta) setDetails(m.meta);
+              }}
+            />
+          )}
           keyExtractor={(item, index) => String(item.id ?? `local-${index}`)}
           contentContainerStyle={styles.listContent}
           keyboardDismissMode="on-drag"
@@ -103,8 +333,63 @@ export function ChatScreen({ chatId }: Props) {
       )}
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <MessageInput onSend={send} onStop={stop} busy={busy} />
+        <MessageInput
+          value={draft}
+          onChangeText={setDraft}
+          onSend={onSend}
+          onStop={chat.stop}
+          busy={busy}
+          editing={editingId !== null}
+          onCancelEdit={cancelEdit}
+        />
+        <View style={[styles.bottomRow, { paddingBottom: bottom > 0 ? 0 : 4 }]}>
+          <View style={styles.chips}>
+            <View style={styles.chip}>
+              <Ionicons name="search" size={14} color={colors.textSecondary} />
+              <Text style={styles.chipText}>{t('searchChip')}</Text>
+            </View>
+            <View style={styles.chip}>
+              <Ionicons name="construct-outline" size={14} color={colors.textSecondary} />
+              <Text style={styles.chipText}>{t('toolsChip')}</Text>
+              <Switch
+                value={toolsEnabled}
+                disabled={!supportsTools}
+                onValueChange={(on) => void chat.setTools(on)}
+                trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                thumbColor="#FFFFFF"
+                style={styles.switch}
+                accessibilityLabel={t('toolsChip')}
+              />
+            </View>
+            {supportsThinking ? (
+              <View style={styles.chip}>
+                <Ionicons name="bulb-outline" size={14} color={colors.textSecondary} />
+                <Text style={styles.chipText}>{t('thinkingChip')}</Text>
+                <Switch
+                  value={thinking}
+                  onValueChange={(on) => void chat.setThinking(on)}
+                  trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                  thumbColor="#FFFFFF"
+                  style={styles.switch}
+                  accessibilityLabel={t('thinkingChip')}
+                />
+              </View>
+            ) : null}
+          </View>
+          <Pressable style={styles.modelPill} onPress={openModelPicker} disabled={loadingModels}>
+            {loadingModels ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : (
+              <Ionicons name="hardware-chip-outline" size={14} color={colors.accent} />
+            )}
+            <Text style={styles.modelText} numberOfLines={1}>
+              {model}
+            </Text>
+          </Pressable>
+        </View>
       </KeyboardAvoidingView>
+
+      {details ? <MessageDetails meta={details} onClose={() => setDetails(null)} /> : null}
     </View>
   );
 }
@@ -121,29 +406,40 @@ function makeStyles(c: Palette) {
       justifyContent: 'space-between',
       paddingHorizontal: 14,
       paddingBottom: 8,
+      gap: 8,
     },
     roundButton: {
       width: Layout.iconButton,
       height: Layout.iconButton,
       borderRadius: Layout.iconButton / 2,
-      backgroundColor: c.surface,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    modelPill: {
+    titlePill: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
+      justifyContent: 'center',
       gap: 6,
-      maxWidth: '60%',
       height: Layout.iconButton,
-      paddingHorizontal: 14,
-      borderRadius: Radius.pill,
-      backgroundColor: c.surface,
+      paddingHorizontal: 12,
+      maxWidth: '60%',
     },
-    modelText: {
+    titleText: {
       fontSize: Type.body,
       fontWeight: '600',
-      color: c.accent,
+      color: c.text,
+      flexShrink: 1,
+    },
+    topRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    tokens: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+      fontVariant: ['tabular-nums'],
     },
     greetingWrap: {
       flex: 1,
@@ -151,6 +447,7 @@ function makeStyles(c: Palette) {
       justifyContent: 'center',
       gap: 14,
       paddingBottom: 90,
+      paddingHorizontal: 16,
     },
     logo: {
       width: 56,
@@ -161,6 +458,21 @@ function makeStyles(c: Palette) {
       fontSize: 22,
       fontWeight: '600',
       color: c.text,
+    },
+    suggestions: {
+      alignSelf: 'stretch',
+      gap: 10,
+      marginTop: 8,
+    },
+    suggestion: {
+      backgroundColor: c.surface,
+      borderRadius: Radius.card,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+    },
+    suggestionText: {
+      color: c.text,
+      fontSize: Type.body,
     },
     list: {
       flex: 1,
@@ -179,6 +491,50 @@ function makeStyles(c: Palette) {
     thinkingText: {
       color: c.textSecondary,
       fontSize: Type.body,
+    },
+    bottomRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: 2,
+    },
+    chips: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    chip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: Radius.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
+    },
+    chipText: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+    },
+    switch: {
+      transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
+      marginLeft: 2,
+    },
+    modelPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      maxWidth: '50%',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: Radius.pill,
+      backgroundColor: c.surface,
+    },
+    modelText: {
+      color: c.text,
+      fontSize: Type.small,
+      fontWeight: '500',
     },
   });
 }

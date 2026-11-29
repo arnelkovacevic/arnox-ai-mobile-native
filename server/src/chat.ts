@@ -16,6 +16,7 @@ export interface ChatBody {
   model: string;
   messages: { role: ChatRole; content: string }[];
   options?: { temperature?: number };
+  tools?: boolean;
   // Razmišljanje modela (thinking). Zadano isključeno: inače sadržaj stiže tek nakon dugog razmišljanja.
   think?: boolean;
 }
@@ -23,7 +24,7 @@ export interface ChatBody {
 export type ValidationResult = { ok: true; value: ChatBody } | { ok: false; field: string; reason: string };
 
 const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
-const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think']);
+const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools']);
 
 function fail(field: string, reason: string): ValidationResult {
   return { ok: false, field, reason };
@@ -94,7 +95,13 @@ export function validateChatBody(raw: unknown): ValidationResult {
     think = body.think;
   }
 
-  return { ok: true, value: { model, messages: cleaned, options, think } };
+  let tools: boolean | undefined;
+  if (body.tools !== undefined) {
+    if (typeof body.tools !== 'boolean') return fail('tools', 'Polje tools mora biti true ili false.');
+    tools = body.tools;
+  }
+
+  return { ok: true, value: { model, messages: cleaned, options, think, tools } };
 }
 
 // Jedan SSE događaj. Podaci su JSON (jedan red), pa višelinijski tekst nema problema.

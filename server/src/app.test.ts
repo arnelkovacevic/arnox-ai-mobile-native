@@ -103,6 +103,8 @@ test('/models vraća modele sa supports_tools i supports_vision', async () => {
     const beta = body.models.find((m) => m.name === 'beta:2b')!;
     assert.equal(alfa.supports_tools, true);
     assert.equal(alfa.supports_vision, false);
+    assert.equal(alfa.supports_thinking, true);
+    assert.equal(beta.supports_thinking, false);
     assert.equal(beta.supports_tools, false);
     assert.equal(beta.supports_vision, true);
     assert.equal(alfa.capabilities_known, true);
