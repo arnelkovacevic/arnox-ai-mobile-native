@@ -1,0 +1,75 @@
+// Učitavanje i provjera konfiguracije servera. Tajne se nikad ne ispisuju u porukama o greškama.
+
+export const API_VERSION = '1';
+
+// Minimalna dužina tokena. Preporuka: `openssl rand -hex 32` (64 znaka).
+export const MIN_TOKEN_LENGTH = 32;
+
+export interface ServerConfig {
+  host: string;
+  port: number;
+  token: string;
+  corsOrigins: string[];
+  rateLimitPerMinute: number;
+  maxBodyBytes: number;
+  chatMaxBodyBytes: number;
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`${name} mora biti pozitivan cijeli broj.`);
+  }
+  return n;
+}
+
+// Provjerava origin za CORS: samo http(s) bez putanje, nikad "*".
+function validateOrigin(origin: string): string {
+  if (origin === '*') {
+    throw new Error('CORS_ORIGINS ne smije sadržavati "*". Navedi tačne origine.');
+  }
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    throw new Error(`CORS_ORIGINS sadrži neispravan origin: ${origin}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`CORS origin mora biti http(s): ${origin}`);
+  }
+  if (url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(`CORS origin ne smije imati putanju, upit ili fragment: ${origin}`);
+  }
+  return url.origin;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
+  const token = (env.SERVER_TOKEN ?? '').trim();
+  if (token.length < MIN_TOKEN_LENGTH) {
+    throw new Error(
+      `SERVER_TOKEN mora imati najmanje ${MIN_TOKEN_LENGTH} znakova. Generiši: openssl rand -hex 32`
+    );
+  }
+
+  const host = (env.HOST ?? '127.0.0.1').trim() || '127.0.0.1';
+
+  const port = parsePositiveInt(env.PORT, 8787, 'PORT');
+  if (port > 65535) throw new Error('PORT mora biti između 1 i 65535.');
+
+  const corsOrigins = (env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map(validateOrigin);
+
+  return {
+    host,
+    port,
+    token,
+    corsOrigins,
+    rateLimitPerMinute: parsePositiveInt(env.RATE_LIMIT_PER_MINUTE, 60, 'RATE_LIMIT_PER_MINUTE'),
+    maxBodyBytes: parsePositiveInt(env.MAX_BODY_BYTES, 16384, 'MAX_BODY_BYTES'),
+    chatMaxBodyBytes: parsePositiveInt(env.CHAT_MAX_BODY_BYTES, 65536, 'CHAT_MAX_BODY_BYTES'),
+  };
+}

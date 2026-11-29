@@ -1,0 +1,110 @@
+// Verzionirane migracije baze. Stanje verzije čuva se u PRAGMA user_version.
+// Čist TypeScript: ne uvozi expo-sqlite, pa se testira u Jestu na pravom SQLite-u.
+
+// Minimalni oblik baze koji migracije trebaju (kompatibilan s expo-sqlite SQLiteDatabase).
+export interface DbExec {
+  execAsync(sql: string): Promise<unknown>;
+  getFirstAsync<T>(sql: string): Promise<T | null>;
+}
+
+interface Migration {
+  version: number;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    sql: `
+CREATE TABLE chats (
+  id INTEGER PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+  updated_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+CREATE TABLE messages (
+  id INTEGER PRIMARY KEY NOT NULL,
+  chat_id INTEGER NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'bot')),
+  content TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+CREATE INDEX idx_messages_chat ON messages (chat_id, id);
+CREATE INDEX idx_chats_updated ON chats (updated_at);
+`,
+  },
+  {
+    // Postavke aplikacije (adresa servera, naziv modela). Bez tajni.
+    version: 2,
+    sql: `
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+`,
+  },
+  {
+    // M4: razgovori. Stara tabela `chats` se kopira u `conversations`, a poruke se prebacuju
+    // na conversation_id. Podaci iz verzije 1 i 2 ostaju čitljivi (testirano).
+    version: 3,
+    sql: `
+CREATE TABLE conversations (
+  id INTEGER PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  title_custom INTEGER NOT NULL DEFAULT 0 CHECK (title_custom IN (0, 1)),
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+  updated_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+INSERT INTO conversations (id, title, model, pinned, title_custom, created_at, updated_at)
+  SELECT id, title, '', 0, 0, created_at, updated_at FROM chats;
+
+CREATE TABLE messages_v3 (
+  id INTEGER PRIMARY KEY NOT NULL,
+  conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'bot')),
+  content TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+INSERT INTO messages_v3 (id, conversation_id, role, content, created_at)
+  SELECT id, chat_id, role, content, created_at FROM messages;
+
+DROP TABLE messages;
+ALTER TABLE messages_v3 RENAME TO messages;
+DROP TABLE chats;
+
+CREATE INDEX idx_messages_conversation ON messages (conversation_id, id);
+CREATE INDEX idx_conversations_list ON conversations (pinned, updated_at);
+`,
+  },
+];
+
+export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
+
+// Primjenjuje sve migracije koje nedostaju. Svaka migracija je u svojoj transakciji.
+// PRAGMA foreign_keys se postavlja na svakoj konekciji (van transakcije), jer je
+// bez toga ON DELETE CASCADE neaktivan.
+export async function migrateDb(db: DbExec, upTo: number = Number.MAX_SAFE_INTEGER): Promise<void> {
+  await db.execAsync('PRAGMA foreign_keys = ON;');
+
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  const current = row?.user_version ?? 0;
+
+  for (const migration of MIGRATIONS) {
+    if (migration.version <= current || migration.version > upTo) continue;
+    try {
+      await db.execAsync('BEGIN;');
+      await db.execAsync(migration.sql);
+      await db.execAsync(`PRAGMA user_version = ${migration.version};`);
+      await db.execAsync('COMMIT;');
+    } catch (err) {
+      await db.execAsync('ROLLBACK;');
+      throw err;
+    }
+  }
+}

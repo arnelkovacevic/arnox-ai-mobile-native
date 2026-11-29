@@ -1,0 +1,109 @@
+// Validacija zahtjeva za /chat i pisanje SSE događaja.
+// Greške validacije ne sadrže vrijednosti poruka (samo naziv polja).
+import type { ServerResponse } from 'node:http';
+
+export const CHAT_LIMITS = {
+  maxMessages: 50,
+  maxMessageChars: 8000,
+  maxTotalChars: 32000,
+  maxModelChars: 100,
+} as const;
+
+const ROLES = ['system', 'user', 'assistant'] as const;
+export type ChatRole = (typeof ROLES)[number];
+
+export interface ChatBody {
+  model: string;
+  messages: { role: ChatRole; content: string }[];
+  options?: { temperature?: number };
+  // Razmišljanje modela (thinking). Zadano isključeno: inače sadržaj stiže tek nakon dugog razmišljanja.
+  think?: boolean;
+}
+
+export type ValidationResult = { ok: true; value: ChatBody } | { ok: false; field: string; reason: string };
+
+const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
+const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think']);
+
+function fail(field: string, reason: string): ValidationResult {
+  return { ok: false, field, reason };
+}
+
+export function validateChatBody(raw: unknown): ValidationResult {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return fail('body', 'Tijelo mora biti JSON objekat.');
+  }
+  const body = raw as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    if (!ALLOWED_TOP_KEYS.has(key)) return fail(key, 'Nepoznato polje.');
+  }
+
+  const model = body.model;
+  if (typeof model !== 'string' || model.length === 0 || model.length > CHAT_LIMITS.maxModelChars) {
+    return fail('model', 'Naziv modela je obavezan (1 do 100 znakova).');
+  }
+  if (!MODEL_PATTERN.test(model)) return fail('model', 'Naziv modela sadrži nedozvoljene znakove.');
+
+  const messages = body.messages;
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return fail('messages', 'Potrebna je bar jedna poruka.');
+  }
+  if (messages.length > CHAT_LIMITS.maxMessages) {
+    return fail('messages', `Najviše ${CHAT_LIMITS.maxMessages} poruka.`);
+  }
+
+  const cleaned: { role: ChatRole; content: string }[] = [];
+  let total = 0;
+  for (const item of messages) {
+    if (typeof item !== 'object' || item === null) return fail('messages', 'Neispravna poruka.');
+    const m = item as Record<string, unknown>;
+    if (typeof m.role !== 'string' || !(ROLES as readonly string[]).includes(m.role)) {
+      return fail('messages.role', 'Uloga mora biti system, user ili assistant.');
+    }
+    if (typeof m.content !== 'string' || m.content.length === 0) {
+      return fail('messages.content', 'Sadržaj poruke ne smije biti prazan.');
+    }
+    if (m.content.length > CHAT_LIMITS.maxMessageChars) {
+      return fail('messages.content', `Poruka može imati najviše ${CHAT_LIMITS.maxMessageChars} znakova.`);
+    }
+    total += m.content.length;
+    cleaned.push({ role: m.role as ChatRole, content: m.content });
+  }
+  if (total > CHAT_LIMITS.maxTotalChars) {
+    return fail('messages', `Ukupno najviše ${CHAT_LIMITS.maxTotalChars} znakova.`);
+  }
+
+  let options: ChatBody['options'];
+  if (body.options !== undefined) {
+    const o = body.options as Record<string, unknown>;
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) return fail('options', 'Neispravne opcije.');
+    for (const key of Object.keys(o)) {
+      if (key !== 'temperature') return fail('options', 'Nepoznata opcija.');
+    }
+    if (o.temperature !== undefined) {
+      if (typeof o.temperature !== 'number' || !Number.isFinite(o.temperature) || o.temperature < 0 || o.temperature > 2) {
+        return fail('options.temperature', 'Temperatura mora biti broj od 0 do 2.');
+      }
+    }
+    options = { temperature: o.temperature as number | undefined };
+  }
+
+  let think: boolean | undefined;
+  if (body.think !== undefined) {
+    if (typeof body.think !== 'boolean') return fail('think', 'Polje think mora biti true ili false.');
+    think = body.think;
+  }
+
+  return { ok: true, value: { model, messages: cleaned, options, think } };
+}
+
+// Jedan SSE događaj. Podaci su JSON (jedan red), pa višelinijski tekst nema problema.
+export function writeSse(res: ServerResponse, event: string, data: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export function writeComment(res: ServerResponse, text: string): void {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`: ${text}\n\n`);
+}

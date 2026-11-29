@@ -1,0 +1,28 @@
+# Referentni klon (samo za čitanje)
+reference/
+
+# Node / Expo / build
+node_modules/
+.expo/
+dist/
+web-build/
+ios/
+android/
+
+# Tajne i lokalna konfiguracija
+.env
+.env.*
+!.env.example
+
+# Logovi i sistemski fajlovi
+*.log
+.DS_Store
+
+# Build izlazi
+*.ipa
+*.apk
+*.aab
+
+# Ostalo
+*.tsbuildinfo
+expo-env.d.ts

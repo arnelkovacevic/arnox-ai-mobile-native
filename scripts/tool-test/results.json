@@ -1,0 +1,75 @@
+{
+  "date": "2026-11-29T17:53:39.910Z",
+  "expected": 391,
+  "results": {
+    "qwen2.5-coder:3b": [
+      {
+        "status": "bez tool_calls",
+        "durationMs": 8872,
+        "toolCalled": false,
+        "argsOk": false
+      },
+      {
+        "status": "bez tool_calls",
+        "durationMs": 3417,
+        "toolCalled": false,
+        "argsOk": false
+      },
+      {
+        "status": "bez tool_calls",
+        "durationMs": 2563,
+        "toolCalled": false,
+        "argsOk": false
+      },
+      {
+        "status": "bez tool_calls",
+        "durationMs": 2471,
+        "toolCalled": false,
+        "argsOk": false
+      },
+      {
+        "status": "bez tool_calls",
+        "durationMs": 2565,
+        "toolCalled": false,
+        "argsOk": false
+      }
+    ],
+    "qwen3.5:4b": [
+      {
+        "status": "ok",
+        "durationMs": 24593,
+        "toolCalled": true,
+        "argsOk": true,
+        "argument": "17 * 23"
+      },
+      {
+        "status": "ok",
+        "durationMs": 10386,
+        "toolCalled": true,
+        "argsOk": true,
+        "argument": "17 * 23"
+      },
+      {
+        "status": "ok",
+        "durationMs": 10252,
+        "toolCalled": true,
+        "argsOk": true,
+        "argument": "17 * 23"
+      },
+      {
+        "status": "ok",
+        "durationMs": 15169,
+        "toolCalled": true,
+        "argsOk": true,
+        "argument": "17 * 23"
+      },
+      {
+        "status": "ok",
+        "durationMs": 15161,
+        "toolCalled": true,
+        "argsOk": true,
+        "argument": "17 * 23"
+      }
+    ]
+  }
+}
