@@ -1,0 +1,147 @@
+// Baza računa, sesija i pokušaja prijave (ugrađeni SQLite, node:sqlite). Lozinke su samo kao hash,
+// tokeni sesija samo kao SHA-256 hash.
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const MIGRATIONS: { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+CREATE TABLE users (
+  id INTEGER PRIMARY KEY NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  last_login_at INTEGER
+);
+CREATE TABLE sessions (
+  id INTEGER PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE TABLE login_attempts (
+  id INTEGER PRIMARY KEY NOT NULL,
+  email TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  attempted_at INTEGER NOT NULL,
+  ok INTEGER NOT NULL CHECK (ok IN (0, 1))
+);
+CREATE INDEX idx_login_attempts_email ON login_attempts (email, attempted_at);
+CREATE INDEX idx_login_attempts_ip ON login_attempts (ip, attempted_at);
+`,
+  },
+];
+
+export interface UserRow {
+  id: number;
+  email: string;
+  password_hash: string;
+  is_admin: number;
+  created_at: number;
+  last_login_at: number | null;
+}
+
+export interface SessionRow {
+  id: number;
+  user_id: number;
+  token_hash: string;
+  last_used_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+}
+
+export class AccountStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.migrate();
+  }
+
+  private migrate(): void {
+    const current = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+    for (const m of MIGRATIONS) {
+      if (m.version <= current) continue;
+      this.db.exec('BEGIN;');
+      try {
+        this.db.exec(m.sql);
+        this.db.exec(`PRAGMA user_version = ${m.version};`);
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+  }
+
+  createUser(email: string, passwordHash: string, isAdmin: boolean, now: number = Date.now()): number {
+    const res = this.db
+      .prepare('INSERT INTO users (email, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?)')
+      .run(email, passwordHash, isAdmin ? 1 : 0, now);
+    return Number(res.lastInsertRowid);
+  }
+
+  findUserByEmail(email: string): UserRow | undefined {
+    return this.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+  }
+
+  findUserById(id: number): UserRow | undefined {
+    return this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
+  }
+
+  listUsers(): Omit<UserRow, 'password_hash'>[] {
+    return this.db
+      .prepare('SELECT id, email, is_admin, created_at, last_login_at FROM users ORDER BY id ASC')
+      .all() as unknown as Omit<UserRow, 'password_hash'>[];
+  }
+
+  setLastLogin(userId: number, now: number): void {
+    this.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now, userId);
+  }
+
+  createSession(userId: number, tokenHash: string, now: number, expiresAt: number): void {
+    this.db
+      .prepare('INSERT INTO sessions (user_id, token_hash, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .run(userId, tokenHash, now, now, expiresAt);
+  }
+
+  findSessionByTokenHash(tokenHash: string): SessionRow | undefined {
+    return this.db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(tokenHash) as SessionRow | undefined;
+  }
+
+  // Klizni rok: svaki zahtjev produžava sesiju.
+  touchSession(sessionId: number, now: number, expiresAt: number): void {
+    this.db.prepare('UPDATE sessions SET last_used_at = ?, expires_at = ? WHERE id = ?').run(now, expiresAt, sessionId);
+  }
+
+  revokeSession(sessionId: number, now: number): void {
+    this.db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, sessionId);
+  }
+
+  recordAttempt(email: string, ip: string, ok: boolean, now: number): void {
+    this.db.prepare('INSERT INTO login_attempts (email, ip, attempted_at, ok) VALUES (?, ?, ?, ?)').run(email, ip, now, ok ? 1 : 0);
+  }
+
+  // Broj pokušaja (uspješnih i neuspješnih) u prozoru. Uspjeh ne briše pokušaje.
+  countAttemptsByEmail(email: string, sinceMs: number): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE email = ? AND attempted_at >= ?').get(email, sinceMs) as { c: number };
+    return Number(row.c);
+  }
+
+  countAttemptsByIp(ip: string, sinceMs: number): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE ip = ? AND attempted_at >= ?').get(ip, sinceMs) as { c: number };
+    return Number(row.c);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

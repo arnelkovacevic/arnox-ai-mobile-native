@@ -18,6 +18,8 @@ export interface ChatBody {
   options?: { temperature?: number };
   tools?: boolean;
   enabledTools?: string[];
+  // Id-jevi priloga razgovora (samo ako je alat search_attachment uključen).
+  attachments?: number[];
   // Razmišljanje modela (thinking). Zadano isključeno: inače sadržaj stiže tek nakon dugog razmišljanja.
   think?: boolean;
 }
@@ -25,7 +27,8 @@ export interface ChatBody {
 export type ValidationResult = { ok: true; value: ChatBody } | { ok: false; field: string; reason: string };
 
 const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
-const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools', 'enabledTools']);
+const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools', 'enabledTools', 'attachments']);
+export const MAX_ATTACHMENTS = 20;
 
 export const MAX_ENABLED_TOOLS = 20;
 const TOOL_NAME_PATTERN = /^[a-z_]{1,40}$/;
@@ -120,7 +123,22 @@ export function validateChatBody(raw: unknown): ValidationResult {
     enabledTools = list as string[];
   }
 
-  return { ok: true, value: { model, messages: cleaned, options, think, tools, enabledTools } };
+  // attachments: id-jevi priloga (pozitivni cijeli brojevi), najviše 20.
+  let attachments: number[] | undefined;
+  if (body.attachments !== undefined) {
+    const list = body.attachments;
+    if (!Array.isArray(list) || list.length > MAX_ATTACHMENTS) {
+      return fail('attachments', `Polje attachments mora biti niz od najviše ${MAX_ATTACHMENTS} brojeva.`);
+    }
+    for (const id of list) {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+        return fail('attachments', 'Id priloga mora biti pozitivan cijeli broj.');
+      }
+    }
+    attachments = [...new Set(list as number[])];
+  }
+
+  return { ok: true, value: { model, messages: cleaned, options, think, tools, enabledTools, attachments } };
 }
 
 // Jedan SSE događaj. Podaci su JSON (jedan red), pa višelinijski tekst nema problema.

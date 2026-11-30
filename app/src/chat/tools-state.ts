@@ -3,12 +3,12 @@
 // auto, uvijek); šalje se serveru kao "web_search". Novi alat: dodaj stavku u TOOL_ITEMS.
 import type { WebMode } from '@/db/conversations';
 
-export type ToolKey = 'now' | 'calc' | 'web';
+export type ToolKey = 'now' | 'calc' | 'web' | 'attach';
 
 export interface ToolItem {
   key: ToolKey;
   // Ključ prijevoda za naziv prekidača.
-  labelKey: 'toolNow' | 'toolCalc' | 'toolWeb';
+  labelKey: 'toolNow' | 'toolCalc' | 'toolWeb' | 'toolAttach';
   // Ako je true: prikazan, ali onemogućen (dok funkcija nije gotova).
   comingSoon: boolean;
 }
@@ -17,6 +17,7 @@ export const TOOL_ITEMS: ToolItem[] = [
   { key: 'now', labelKey: 'toolNow', comingSoon: false },
   { key: 'calc', labelKey: 'toolCalc', comingSoon: false },
   { key: 'web', labelKey: 'toolWeb', comingSoon: false },
+  { key: 'attach', labelKey: 'toolAttach', comingSoon: false },
 ];
 
 // Ime alata kako ga zna server (enabledTools).
@@ -24,6 +25,7 @@ export const SERVER_TOOL_NAME: Record<ToolKey, string> = {
   now: 'now',
   calc: 'calc',
   web: 'web_search',
+  attach: 'search_attachment',
 };
 
 // Uputa modelu kad je pretraga na "uvijek": prvo pretraži. Datum i pravila o izvorima dodaje server.
@@ -63,11 +65,19 @@ export function toolRows(masterOn: boolean, supportsTools: boolean, toolsOff: st
 }
 
 // Imena alata koja se stvarno šalju modelu (nijedan ako je glavni prekidač isključen).
-export function activeToolNames(masterOn: boolean, supportsTools: boolean, toolsOff: string[], webMode: WebMode = 'off'): string[] {
+// Pretraga priloga se šalje samo kad razgovor ima priloge (hasAttachments).
+export function activeToolNames(
+  masterOn: boolean,
+  supportsTools: boolean,
+  toolsOff: string[],
+  webMode: WebMode = 'off',
+  hasAttachments = false
+): string[] {
   if (!masterEffective(masterOn, supportsTools)) return [];
   return TOOL_ITEMS.filter((i) => {
     if (i.comingSoon) return false;
     if (i.key === 'web') return webMode !== 'off';
+    if (i.key === 'attach') return hasAttachments && !toolsOff.includes('attach');
     return !toolsOff.includes(i.key);
   }).map((i) => SERVER_TOOL_NAME[i.key]);
 }
@@ -100,8 +110,14 @@ export function buildToolRequest(
   masterOn: boolean,
   supportsTools: boolean,
   toolsOff: string[],
-  webMode: WebMode = 'off'
+  webMode: WebMode = 'off',
+  hasAttachments = false
 ): { tools: boolean; enabledTools: string[] } {
-  const enabledTools = activeToolNames(masterOn, supportsTools, toolsOff, webMode);
+  const enabledTools = activeToolNames(masterOn, supportsTools, toolsOff, webMode, hasAttachments);
   return { tools: enabledTools.length > 0, enabledTools };
+}
+
+// Prilozi se šalju serveru samo kad je pretraga priloga aktivna (inače model ne vidi prilog).
+export function attachmentsSentToModel(masterOn: boolean, supportsTools: boolean, toolsOff: string[], attachmentCount: number): boolean {
+  return attachmentCount > 0 && activeToolNames(masterOn, supportsTools, toolsOff, 'off', true).includes('search_attachment');
 }

@@ -5,6 +5,13 @@ export const API_VERSION = '1';
 // Minimalna dužina tokena. Preporuka: `openssl rand -hex 32` (64 znaka).
 export const MIN_TOKEN_LENGTH = 32;
 
+// Budžet istorije poslane modelu, u procijenjenim tokenima (znakovi / 3). Dug razgovor se skraćuje
+// jer generisanje na CPU-u sporo raste sa dužinom konteksta. Istorija u bazi ostaje potpuna.
+export const HISTORY_TOKEN_BUDGET = 2500;
+
+// Upload priloga: najviše 10 MB fajla (plus zaglavlja multipart zahtjeva).
+export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+
 export interface ServerConfig {
   host: string;
   port: number;
@@ -13,6 +20,11 @@ export interface ServerConfig {
   rateLimitPerMinute: number;
   maxBodyBytes: number;
   chatMaxBodyBytes: number;
+  uploadMaxBodyBytes: number;
+  // Baza priloga (SQLite). Relativno na radni folder servera; folder data/ je u .gitignore.
+  attachmentsDbPath: string;
+  // Baza računa i sesija (SQLite). Relativno na radni folder servera; data/ je u .gitignore.
+  accountsDbPath: string;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -71,5 +83,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     rateLimitPerMinute: parsePositiveInt(env.RATE_LIMIT_PER_MINUTE, 60, 'RATE_LIMIT_PER_MINUTE'),
     maxBodyBytes: parsePositiveInt(env.MAX_BODY_BYTES, 16384, 'MAX_BODY_BYTES'),
     chatMaxBodyBytes: parsePositiveInt(env.CHAT_MAX_BODY_BYTES, 65536, 'CHAT_MAX_BODY_BYTES'),
+    uploadMaxBodyBytes: UPLOAD_MAX_BYTES + 65536,
+    accountsDbPath: env.DB_PATH && env.DB_PATH.trim() !== '' ? env.DB_PATH.trim() : 'data/arnox.db',
+    attachmentsDbPath: env.ATTACHMENTS_DB && env.ATTACHMENTS_DB.trim() !== '' ? env.ATTACHMENTS_DB.trim() : 'data/attachments.sqlite',
   };
 }

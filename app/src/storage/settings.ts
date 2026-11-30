@@ -165,7 +165,8 @@ export function setProfilePhoto(path: string | null): void {
 // Boja naglaska (jedan od pet izbora iz src/theme/accents.ts).
 export function getAccentId(): 'blue' | 'purple' | 'red' | 'green' | 'orange' {
   const raw = cache.get('appearance.accent');
-  return raw === 'purple' || raw === 'red' || raw === 'green' || raw === 'orange' ? raw : 'blue';
+  // Zadani naglasak je Viola (purple), dok korisnik ne izabere drugi.
+  return raw === 'blue' || raw === 'red' || raw === 'green' || raw === 'orange' ? raw : 'purple';
 }
 
 export function setAccentId(id: 'blue' | 'purple' | 'red' | 'green' | 'orange'): void {

@@ -6,6 +6,8 @@ import { createApp } from './app.js';
 import { loadConfig, type ServerConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'k'.repeat(48);
 const ORIGIN = 'http://localhost:8081';
@@ -21,7 +23,7 @@ function config(overrides: Partial<ServerConfig> = {}): ServerConfig {
 
 async function start(cfg: ServerConfig): Promise<void> {
   logs = [];
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: cfg,
     ollama: createOllamaClient(fake.url, 2000),
     log: (line) => logs.push(line),
@@ -43,27 +45,31 @@ after(async () => {
   await fake.close();
 });
 
-test('ruta bez tokena vraća 401 (za /health, /models i nepoznate rute)', async () => {
+test('zaštićene rute i nepoznate putanje traže sesiju (401); /health je javan', async () => {
   await start(config());
   try {
-    for (const path of ['/health', '/models', '/nepostoji']) {
+    // /health je javan (bez sadržaja razgovora), pa mu token nije potreban.
+    assert.equal((await fetch(base + '/health')).status, 200);
+    for (const path of ['/models', '/nepostoji', '/auth/me']) {
       const res = await fetch(base + path);
       assert.equal(res.status, 401, path);
       assert.equal(res.headers.get('www-authenticate'), 'Bearer');
       assert.deepEqual(await res.json(), { error: 'unauthorized' });
     }
-    const wrong = await fetch(base + '/health', { headers: { Authorization: 'Bearer nope' } });
-    assert.equal(wrong.status, 401);
+    // SERVER_TOKEN ne prolazi kao sesija.
+    const server = await fetch(base + '/models', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    assert.equal(server.status, 401);
   } finally {
     await stop();
   }
 });
 
+
 test('/health sa tokenom vraća verziju API-ja i status Ollame', async () => {
   fake.setMode('ok');
   await start(config());
   try {
-    const res = await fetch(base + '/health', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const res = await fetch(base + '/health', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -81,7 +87,7 @@ test('/health kad je Ollama dolje: 200 sa reachable=false', async () => {
   fake.setMode('down');
   await start(config());
   try {
-    const res = await fetch(base + '/health', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const res = await fetch(base + '/health', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { ollama: { reachable: boolean } };
     assert.equal(body.ollama.reachable, false);
@@ -95,7 +101,7 @@ test('/models vraća modele sa supports_tools i supports_vision', async () => {
   fake.setMode('ok');
   await start(config());
   try {
-    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { models: Array<Record<string, unknown>> };
     assert.equal(body.models.length, 2);
@@ -118,7 +124,7 @@ test('/models kad Ollama nije dostupna: 503', async () => {
   fake.setMode('down');
   await start(config());
   try {
-    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     assert.equal(res.status, 503);
     assert.deepEqual(await res.json(), { error: 'ollama_unavailable' });
   } finally {
@@ -131,7 +137,7 @@ test('/models: ako /api/show padne, model ostaje s capabilities_known=false', as
   fake.setMode('show-fails');
   await start(config());
   try {
-    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { models: Array<Record<string, unknown>> };
     assert.equal(body.models.length, 2);
@@ -147,7 +153,7 @@ test('POST na /models i /health se odbija (405), veliko tijelo na /chat se odbij
   try {
     const post = await fetch(base + '/models', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${AUTH.token}`, 'Content-Type': 'application/json' },
       body: '{}',
     });
     assert.equal(post.status, 405);
@@ -155,7 +161,7 @@ test('POST na /models i /health se odbija (405), veliko tijelo na /chat se odbij
 
     const bigChat = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${AUTH.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'alfa:1b', messages: [{ role: 'user', content: 'x'.repeat(5000) }] }),
     });
     assert.equal(bigChat.status, 413);
@@ -168,7 +174,7 @@ test('CORS: dozvoljeni origin dobija zaglavlja, preflight 204; nepoznat origin 4
   await start(config());
   try {
     const ok = await fetch(base + '/health', {
-      headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+      headers: { Authorization: `Bearer ${AUTH.token}`, Origin: ORIGIN },
     });
     assert.equal(ok.headers.get('access-control-allow-origin'), ORIGIN);
 
@@ -184,7 +190,7 @@ test('CORS: dozvoljeni origin dobija zaglavlja, preflight 204; nepoznat origin 4
     assert.equal(evil.headers.get('access-control-allow-origin'), null);
 
     const anyStar = await fetch(base + '/health', {
-      headers: { Authorization: `Bearer ${TOKEN}`, Origin: 'https://evil.example' },
+      headers: { Authorization: `Bearer ${AUTH.token}`, Origin: 'https://evil.example' },
     });
     assert.equal(anyStar.headers.get('access-control-allow-origin'), null);
   } finally {
@@ -195,7 +201,7 @@ test('CORS: dozvoljeni origin dobija zaglavlja, preflight 204; nepoznat origin 4
 test('rate limit: iza limita odgovor je 429 s Retry-After', async () => {
   await start(config({ rateLimitPerMinute: 2 }));
   try {
-    const h = { Authorization: `Bearer ${TOKEN}` };
+    const h = { Authorization: `Bearer ${AUTH.token}` };
     assert.equal((await fetch(base + '/health', { headers: h })).status, 200);
     assert.equal((await fetch(base + '/health', { headers: h })).status, 200);
     const third = await fetch(base + '/health', { headers: h });
@@ -210,7 +216,7 @@ test('logovi sadrže metodu, putanju i status, ali ne upit ni token', async () =
   await start(config());
   try {
     await fetch(base + '/models?secret=TAJNA-VRIJEDNOST', {
-      headers: { Authorization: `Bearer ${TOKEN}` },
+      headers: { Authorization: `Bearer ${AUTH.token}` },
     });
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(logs.some((l) => l.startsWith('GET /models 200')));

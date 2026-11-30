@@ -46,10 +46,14 @@ export interface StreamOptions {
   // Alati (samo ako model to podržava). enabledTools: samo ovi alati se šalju modelu.
   tools?: boolean;
   enabledTools?: string[];
+  // Id-jevi priloga razgovora (samo kad je pretraga priloga uključena).
+  attachments?: number[];
   onToolCall?: (ev: ToolCallEvent) => void;
   onToolResult?: (ev: ToolResultEvent) => void;
   onConfirmRequired?: (ev: ToolCallEvent) => void;
   onSources?: (ev: SourcesEvent) => void;
+  // Server je izbacio dio istorije da stane u budžet (broj izbačenih poruka).
+  onContextTrimmed?: (dropped: number) => void;
   signal: AbortSignal;
   onToken: (text: string) => void;
   // Tekst razmišljanja modela (uživo, nije dio odgovora).
@@ -133,6 +137,7 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         think: options.think === true,
         tools: options.tools === true,
         ...(options.enabledTools !== undefined ? { enabledTools: options.enabledTools } : {}),
+        ...(options.attachments && options.attachments.length > 0 ? { attachments: options.attachments } : {}),
       }),
       signal,
     });
@@ -182,6 +187,9 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
           options.onToolCall?.(JSON.parse(event.data) as ToolCallEvent);
         } else if (event.event === 'tool_result') {
           options.onToolResult?.(JSON.parse(event.data) as ToolResultEvent);
+        } else if (event.event === 'context_trimmed') {
+          const payload = JSON.parse(event.data) as { dropped?: unknown };
+          if (typeof payload.dropped === 'number') options.onContextTrimmed?.(payload.dropped);
         } else if (event.event === 'sources') {
           options.onSources?.(JSON.parse(event.data) as SourcesEvent);
         } else if (event.event === 'confirm_required') {

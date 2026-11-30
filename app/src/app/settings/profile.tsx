@@ -1,6 +1,6 @@
 // Profil (slika 11): fotografija (čuva se lokalno), puno ime i nadimak. Bez fotografije prikazuju se
 // inicijali. Potvrda (kvačica) čuva sve. Podaci ostaju samo na uređaju.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,8 +9,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radius, Type } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
-import { useToast } from '@/components/overlays';
-import { InputRow, Section, SettingsHeader, RoundHeaderButton, useSettingsStyles } from '@/components/settings-ui';
+import { InputRow, Row, Section, SettingsHeader, RoundHeaderButton, useSettingsStyles } from '@/components/settings-ui';
+import { useDialog, useToast } from '@/components/overlays';
+import { loadAccount, type Account } from '@/storage/account';
+import { signOut } from '@/auth/session-flow';
 import { profileInitials } from '@/profile/initials';
 import {
   getFullName,
@@ -34,6 +36,27 @@ export default function ProfileScreen() {
   const [fullName, setFullNameState] = useState(getFullName());
   const [nickname, setNicknameState] = useState(getNickname());
   const [photo, setPhoto] = useState<string | null>(getProfilePhoto());
+  const dialog = useDialog();
+  const [account, setAccount] = useState<Account | null>(null);
+
+  // E-mail i uloga prijavljenog računa (samo za prikaz).
+  useEffect(() => {
+    loadAccount().then(setAccount).catch(() => setAccount(null));
+  }, []);
+
+  const logout = async () => {
+    const ok = await dialog.confirm({
+      title: t('profileLogoutTitle'),
+      message: t('profileLogoutBody'),
+      confirmText: t('profileLogout'),
+      cancelText: t('cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    await signOut();
+    toast.show(t('loggedOut'));
+    router.replace('/');
+  };
 
   const initials = profileInitials(fullName, nickname);
 
@@ -95,6 +118,11 @@ export default function ProfileScreen() {
           </Pressable>
         </View>
 
+        <Section>
+          <Row label={t('profileEmail')} subtitle={account?.email ?? t('signedOut')} disabled />
+          <Row label={t('profileRole')} value={account?.isAdmin ? t('roleAdmin') : t('roleUser')} disabled last />
+        </Section>
+
         <Section footer={t('profileNicknameHint')}>
           <InputRow
             label={t('profileFullName')}
@@ -109,6 +137,9 @@ export default function ProfileScreen() {
             placeholder={t('profileNicknamePlaceholder')}
             last
           />
+        </Section>
+              <Section>
+          <Row label={t('profileLogout')} icon="log-out-outline" danger onPress={logout} last />
         </Section>
       </ScrollView>
     </View>

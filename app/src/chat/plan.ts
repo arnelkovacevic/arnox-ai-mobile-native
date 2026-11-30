@@ -1,6 +1,6 @@
 // Čista logika za regeneraciju, uređivanje i zahtjev ka serveru (testira se u Jestu).
 import type { ChatTurn } from '@/api/chat';
-import { buildHistory, HISTORY_MAX_CHARS } from './history';
+import { buildHistoryInfo, HISTORY_MAX_CHARS } from './history';
 
 export interface PlainMessage {
   id?: number;
@@ -24,12 +24,22 @@ export function editTarget(messages: PlainMessage[], messageId: number): number 
   return index;
 }
 
-// Zahtjev ka serveru: sistemski prompt prvi (ako postoji), pa istorija u granicama budžeta.
-export function buildRequestMessages(systemPrompt: string, messages: PlainMessage[]): ChatTurn[] {
+export interface RequestInfo {
+  messages: ChatTurn[];
+  // Poruke izostavljene na klijentu zbog limita (prijavljuju se korisniku).
+  dropped: number;
+}
+
+// Zahtjev ka serveru: sistemski prompt prvi (ako postoji), pa istorija u granicama limita.
+export function buildRequestInfo(systemPrompt: string, messages: PlainMessage[]): RequestInfo {
   const prompt = systemPrompt.trim();
   const budget = Math.max(1000, HISTORY_MAX_CHARS - prompt.length);
-  const history = buildHistory(messages.map((m) => ({ role: m.role, content: m.content })), budget);
-  return prompt ? [{ role: 'system', content: prompt }, ...history] : history;
+  const { turns, dropped } = buildHistoryInfo(messages.map((m) => ({ role: m.role, content: m.content })), budget);
+  return { messages: prompt ? [{ role: 'system', content: prompt }, ...turns] : turns, dropped };
+}
+
+export function buildRequestMessages(systemPrompt: string, messages: PlainMessage[]): ChatTurn[] {
+  return buildRequestInfo(systemPrompt, messages).messages;
 }
 
 // Procjena tokena: otprilike 4 znaka po tokenu. Ovo je PROCJENA, ne brojanje tokena modela.

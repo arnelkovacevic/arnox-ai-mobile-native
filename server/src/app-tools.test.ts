@@ -8,6 +8,8 @@ import { createOllamaClient } from './ollama.js';
 import { defaultTools, type Tool } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
 import { startFakeOllama, type FakeOllama, type FakeMode } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'd'.repeat(48);
 let fake: FakeOllama;
@@ -23,7 +25,7 @@ function config(): ServerConfig {
 async function start(tools?: Tool[]): Promise<void> {
   logs = [];
   confirms = new ConfirmRegistry();
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: config(),
     ollama: createOllamaClient(fake.url, 2000),
     log: (l) => logs.push(l),
@@ -55,7 +57,7 @@ function parseEvents(text: string): { event: string; data: Record<string, unknow
 async function chat(model: string, extra: Record<string, unknown> = {}): Promise<Response> {
   return fetch(base + '/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
     body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Koliko je 17 * 23?' }], ...extra }),
   });
 }
@@ -183,7 +185,7 @@ test('potvrda: confirm_required se šalje, odobravanje izvršava alat', async ()
     assert.ok(id, 'confirm_required mora stići');
     const ok = await fetch(base + '/tool/confirm', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ id, approve: true }),
     });
     assert.equal(ok.status, 200);
@@ -220,13 +222,13 @@ test('potvrda: odbijanje daje grešku "rejected", a nepoznat id 404', async () =
     }
     const unknown = await fetch(base + '/tool/confirm', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ id: 'nepostojeci', approve: true }),
     });
     assert.equal(unknown.status, 404);
     await fetch(base + '/tool/confirm', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ id, approve: false }),
     });
     let rest = '';

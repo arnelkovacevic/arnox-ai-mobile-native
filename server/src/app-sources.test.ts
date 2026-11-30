@@ -8,6 +8,8 @@ import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 import type { Tool } from './tools/registry.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'e'.repeat(48);
 let fake: FakeOllama;
@@ -34,7 +36,7 @@ const sourceTool: Tool = {
 before(async () => {
   fake = await startFakeOllama();
   fake.setMode('tools-calc');
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: { ...loadConfig({ SERVER_TOKEN: TOKEN }) },
     ollama: createOllamaClient(fake.url, 2000),
     log: () => {},
@@ -55,7 +57,7 @@ after(async () => {
 test('sources događaj stiže posle tool_result i izvori su numerisani od 1', async () => {
   const res = await fetch(base + '/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
     body: JSON.stringify({ model: 'alfa:1b', messages: [{ role: 'user', content: 'x' }], tools: true, enabledTools: ['calc'] }),
   });
   const text = await res.text();

@@ -1,7 +1,8 @@
-// Zajednički donji modal (bottom sheet) za modale Alati i Model. Nije native modal: iscrtava se
-// preko ekrana, pa je isti na telefonu i na webu. Bez novih boja: koristi teme.
-import { useMemo, type ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+// Zajednički donji modal (bottom sheet) za modale "+" i izbor modela. Nije native modal: iscrtava se
+// preko ekrana, pa je isti na telefonu i na webu. Pozadina je ODVOJENA od sadržaja, pa skrolovanje
+// unutra nikad ne zatvara modal. Zaglavlje: naslov u sredini i staklen X desno (bez praznog dugmeta).
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Dimensions, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Radius, Type, type Palette } from '@/constants/tokens';
@@ -17,41 +18,97 @@ interface Props {
 export function BottomSheet({ visible, title, onClose, children }: Props) {
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [dragY] = useState(() => new Animated.Value(0));
+
+  // Zatvaranje: vraća pomak na nulu (da sljedeće otvaranje počne čisto), pa javi roditelju.
+  const dismiss = useCallback(() => {
+    dragY.setValue(0);
+    onClose();
+  }, [dragY, onClose]);
+
+  // Povlačenje ručke ili zaglavlja nadolje zatvara modal (ili se vraća ako je kratko).
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderMove: (_, g) => {
+          if (g.dy > 0) dragY.setValue(g.dy);
+        },
+        onPanResponderRelease: (_, g) => {
+          if (g.dy > 120 || g.vy > 0.9) {
+            Animated.timing(dragY, { toValue: 900, duration: 180, useNativeDriver: true }).start(() => dismiss());
+          } else {
+            Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+          }
+        },
+      }),
+    [dragY, dismiss]
+  );
+
+  // Povlačenje sadržaja nadolje dok je na vrhu (iOS odbijanje): sheet prati prst, a pušten daleko zatvara.
+  const onScroll = (y: number) => {
+    if (y < 0) dragY.setValue(-y);
+  };
+  const onScrollEnd = (y: number) => {
+    if (y < -80) {
+      Animated.timing(dragY, { toValue: 900, duration: 180, useNativeDriver: true }).start(() => dismiss());
+    } else {
+      Animated.spring(dragY, { toValue: 0, useNativeDriver: true }).start();
+    }
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <BlurView intensity={35} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-        <Pressable style={styles.sheet} onPress={() => {}}>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <Pressable style={styles.close} onPress={onClose} hitSlop={8} accessibilityLabel="close">
-              <Ionicons name="close" size={18} color={colors.icon} />
-            </Pressable>
-            <Text style={styles.title}>{title}</Text>
-            <View style={styles.close} />
-          </View>
-          {children}
+      <View style={styles.root}>
+        {/* Pozadina je sloj ispod modala: dodir na nju zatvara modal, ali sadržaj nije njen dio. */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="close">
+          <BlurView intensity={35} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
         </Pressable>
-      </Pressable>
+        <Animated.View style={[styles.sheet, { transform: [{ translateY: dragY }] }]}>
+          <View {...pan.panHandlers}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+            <View style={styles.spacer} />
+            <Text style={styles.title} numberOfLines={1}>
+              {title}
+            </Text>
+              <Pressable style={styles.glass} onPress={dismiss} hitSlop={8} accessibilityLabel="close">
+                <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+                <Ionicons name="close" size={18} color={colors.icon} />
+              </Pressable>
+            </View>
+          </View>
+          {/* Sadržaj se skroluje sam; povlačenje na vrhu nadolje zatvara modal. */}
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={(e) => onScroll(e.nativeEvent.contentOffset.y)}
+            onScrollEndDrag={(e) => onScrollEnd(e.nativeEvent.contentOffset.y)}>
+            {children}
+          </ScrollView>
+        </Animated.View>
+      </View>
     </Modal>
   );
 }
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
-    backdrop: {
+    root: {
       flex: 1,
-      backgroundColor: c.overlay,
       justifyContent: 'flex-end',
+      backgroundColor: c.overlay,
     },
     sheet: {
+      maxHeight: Dimensions.get('window').height * 0.88,
       backgroundColor: c.surface,
       borderTopLeftRadius: Radius.card,
       borderTopRightRadius: Radius.card,
       paddingHorizontal: 16,
       paddingTop: 10,
       paddingBottom: 28,
-      gap: 6,
     },
     handle: {
       alignSelf: 'center',
@@ -67,20 +124,34 @@ function makeStyles(c: Palette) {
       justifyContent: 'space-between',
       marginBottom: 6,
     },
-    close: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: c.surfaceHigh,
+    spacer: {
+      width: 44,
+      height: 44,
+    },
+    glass: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      overflow: 'hidden',
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
     },
     title: {
+      flex: 1,
       fontSize: Type.title,
       fontWeight: '600',
       color: c.text,
       textAlign: 'center',
-      flex: 1,
+    },
+    body: {
+      flexGrow: 0,
+      flexShrink: 1,
+    },
+    bodyContent: {
+      gap: 6,
+      paddingBottom: 12,
     },
   });
 }

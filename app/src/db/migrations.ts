@@ -150,6 +150,25 @@ CREATE TABLE sources (
 CREATE INDEX idx_sources_message ON sources (message_id);
 `,
   },
+  {
+    // M6 prilozi: lokalni podaci o prilozima razgovora (tekst je na serveru, ne ovdje).
+    version: 10,
+    sql: `
+CREATE TABLE attachments (
+  id INTEGER PRIMARY KEY NOT NULL,
+  server_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv')),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  chunks INTEGER NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+
+CREATE INDEX idx_attachments_conversation ON attachments (conversation_id);
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

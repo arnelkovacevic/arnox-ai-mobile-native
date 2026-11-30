@@ -1,4 +1,4 @@
-// Zaštita: stanje tokena i brisanje. Token nikad ne prikazujemo, samo status.
+// Zaštita: stanje prijave (sesije) i odjava. Sesija se nikad ne prikazuje, samo status.
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '@/i18n';
 import { useDialog, useToast } from '@/components/overlays';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
-import { deleteToken, loadToken, tokenBackend } from '@/storage/token';
+import { loadToken } from '@/storage/token';
+import { signOut } from '@/auth/session-flow';
 
 export default function SecuritySettings() {
   const router = useRouter();
@@ -15,40 +16,35 @@ export default function SecuritySettings() {
   const { t } = useI18n();
   const { top, bottom } = useSafeAreaInsets();
   const styles = useSettingsStyles();
-  const [hasToken, setHasToken] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
     loadToken()
-      .then((value) => setHasToken(value !== null && value !== ''))
-      .catch(() => setHasToken(false));
+      .then((value) => setSignedIn(value !== null && value !== ''))
+      .catch(() => setSignedIn(false));
   }, []);
 
-  const removeToken = async () => {
+  const logout = async () => {
     const ok = await dialog.confirm({
-      title: t('settingsRemoveToken'),
-      confirmText: t('delete'),
+      title: t('profileLogoutTitle'),
+      message: t('profileLogoutBody'),
+      confirmText: t('profileLogout'),
       cancelText: t('cancel'),
       destructive: true,
     });
     if (!ok) return;
-    try {
-      await deleteToken();
-      setHasToken(false);
-      toast.show(t('settingsTokenRemoved'));
-    } catch {
-      toast.show(t('errorGeneric'), 'error');
-    }
+    await signOut();
+    setSignedIn(false);
+    toast.show(t('loggedOut'));
   };
-
-  const footer = tokenBackend === 'web-dev-local' ? `${t('securityHint')}\n${t('settingsTokenWebWarning')}` : t('securityHint');
 
   return (
     <View style={[styles.page, { paddingTop: top + 8 }]}>
       <SettingsHeader title={t('navSecurity')} leftIcon="chevron-back" onLeft={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
-        <Section footer={footer}>
-          <Row label={t('settingsToken')} value={hasToken ? t('tokenStored') : t('tokenEmpty')} disabled={!hasToken} last={!hasToken} />
-          {hasToken ? <Row label={t('settingsRemoveToken')} danger onPress={removeToken} last /> : null}
+        <Section footer={t('securityHint')}>
+          <Row label={t('signInStatus')} value={signedIn ? t('signedIn') : t('signedOut')} disabled last={!signedIn} />
+          {signedIn ? <Row label={t('profileLogout')} danger onPress={logout} last /> : null}
         </Section>
       </ScrollView>
     </View>

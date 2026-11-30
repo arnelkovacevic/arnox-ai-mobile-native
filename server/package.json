@@ -11,12 +11,21 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "user:create": "tsx src/auth/cli.ts create",
+    "user:list": "tsx src/auth/cli.ts list",
+    "check": "tsc --noEmit && tsx --test \"src/**/*.test.ts\"",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@types/busboy": "1.5.4",
     "@types/node": "22.20.7",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "busboy": "1.6.0",
+    "csv-parse": "6.1.0",
+    "pdfjs-dist": "5.4.624"
   }
 }

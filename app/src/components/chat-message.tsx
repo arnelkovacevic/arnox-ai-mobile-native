@@ -44,6 +44,7 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   // Izvori su u kartici pretrage; ako kartice nema, prikazuju se ispod odgovora.
   const hasWebCard = message.tools?.some((tool) => tool.name === 'web_search') ?? false;
   const uncited = message.meta?.webCheck === 'uncited';
+  const trimmed = (message.meta?.contextTrimmed ?? 0) > 0;
   const canAct = message.id !== undefined;
 
   return (
@@ -78,6 +79,7 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
           ))}
         </View>
       ) : null}
+      {trimmed ? <Text style={styles.trimNote}>{t('contextTrimmedNote')}</Text> : null}
       {canAct ? (
         <View style={styles.actions}>
           <Pressable style={styles.action} onPress={() => onCopy?.(message)} hitSlop={6} accessibilityLabel="copy">
@@ -142,6 +144,12 @@ function makeStyles(c: Palette) {
       alignItems: 'center',
       gap: 14,
       marginTop: 10,
+    },
+    trimNote: {
+      marginTop: 10,
+      color: c.textSecondary,
+      fontSize: Type.small,
+      fontStyle: 'italic',
     },
     sources: {
       marginTop: 12,

@@ -4,6 +4,7 @@ import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { Layout, Radius, Type, type Palette } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
 
@@ -15,6 +16,18 @@ export function useSettingsStyles() {
 }
 
 export type SettingsStyles = ReturnType<typeof makeStyles>;
+
+// Stakleno okruglo dugme (blur pozadina, tanka ivica) za gornju traku postavki.
+function GlassRound({ icon, onPress, label }: { icon: IconName; onPress: () => void; label: string }) {
+  const { colors, scheme } = useTheme();
+  const styles = useSettingsStyles();
+  return (
+    <Pressable style={styles.roundButton} onPress={onPress} accessibilityLabel={label}>
+      <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+      <Ionicons name={icon} size={20} color={colors.icon} />
+    </Pressable>
+  );
+}
 
 // Gornja traka: okrugli dugme lijevo, naslov u sredini, dugme ili prazno desno.
 export function SettingsHeader({
@@ -28,13 +41,10 @@ export function SettingsHeader({
   onLeft: () => void;
   right?: ReactNode;
 }) {
-  const { colors } = useTheme();
   const styles = useSettingsStyles();
   return (
     <View style={styles.header}>
-      <Pressable style={styles.roundButton} onPress={onLeft} accessibilityLabel={title}>
-        <Ionicons name={leftIcon} size={20} color={colors.icon} />
-      </Pressable>
+      <GlassRound icon={leftIcon} onPress={onLeft} label={title} />
       <Text style={styles.headerTitle} numberOfLines={1}>
         {title}
       </Text>
@@ -44,13 +54,7 @@ export function SettingsHeader({
 }
 
 export function RoundHeaderButton({ icon, onPress, label }: { icon: IconName; onPress: () => void; label: string }) {
-  const { colors } = useTheme();
-  const styles = useSettingsStyles();
-  return (
-    <Pressable style={styles.roundButton} onPress={onPress} accessibilityLabel={label}>
-      <Ionicons name={icon} size={20} color={colors.icon} />
-    </Pressable>
-  );
+  return <GlassRound icon={icon} onPress={onPress} label={label} />;
 }
 
 // Odjeljak: naslov iznad, kartica, opis ispod.
@@ -222,7 +226,9 @@ function makeStyles(c: Palette) {
       width: Layout.iconButton,
       height: Layout.iconButton,
       borderRadius: Layout.iconButton / 2,
-      backgroundColor: c.surface,
+      overflow: 'hidden',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
       alignItems: 'center',
       justifyContent: 'center',
     },

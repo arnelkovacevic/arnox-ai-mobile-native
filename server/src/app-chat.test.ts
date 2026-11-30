@@ -6,6 +6,8 @@ import { createApp } from './app.js';
 import { loadConfig, type ServerConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'c'.repeat(48);
 let fake: FakeOllama;
@@ -19,7 +21,7 @@ function config(overrides: Partial<ServerConfig> = {}): ServerConfig {
 
 async function start(cfg: ServerConfig, idleTimeoutMs?: number): Promise<void> {
   logs = [];
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: cfg,
     ollama: createOllamaClient(fake.url, 2000),
     log: (l) => logs.push(l),
@@ -83,7 +85,7 @@ test('POST /chat: SSE tokeni i done, redovi preko chunkova spojeni', async () =>
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
     });
     assert.equal(res.status, 200);
@@ -114,7 +116,7 @@ test('POST /chat: prosljeđuje model i poruke Ollami (stream: true)', async () =
     const before = fake.chatBodies.length;
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ ...CHAT, options: { temperature: 0.2 } }),
     });
     await res.text();
@@ -135,7 +137,7 @@ test('POST /chat: nepostojeći model daje error model_not_found (bez HTTP grešk
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
     });
     assert.equal(res.status, 200);
@@ -153,7 +155,7 @@ test('POST /chat: Ollama dolje daje error ollama_unavailable', async () => {
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
     });
     const events = parseEvents(await res.text());
@@ -170,7 +172,7 @@ test('POST /chat: neispravan zahtjev daje 400 bez vrijednosti poruke', async () 
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ model: 'alfa:1b', messages: [{ role: 'hacker', content: 'TAJNA-XYZ' }] }),
     });
     assert.equal(res.status, 400);
@@ -187,13 +189,13 @@ test('POST /chat: pogrešan Content-Type daje 415, nevalidan JSON 400', async ()
   try {
     const wrongType = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
     });
     assert.equal(wrongType.status, 415);
     const badJson = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: '{nije json',
     });
     assert.equal(badJson.status, 400);
@@ -210,7 +212,7 @@ test('POST /chat: prekid klijenta prekida zahtjev prema Ollami', async () => {
     const controller = new AbortController();
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
       signal: controller.signal,
     });
@@ -231,7 +233,7 @@ test('POST /chat: tajmaut bez novih tokena daje error timeout', async () => {
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify(CHAT),
     });
     const events = parseEvents(await res.text());
@@ -249,7 +251,7 @@ test('razmišljanje: thinking događaji idu klijentu, odgovor ostaje čist', asy
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ ...CHAT, think: true }),
     });
     const events = parseEvents(await res.text());

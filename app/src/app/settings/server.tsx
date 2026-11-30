@@ -1,22 +1,20 @@
 // Server i model: adresa, token (sigurni spremnik), "Testiraj vezu" (jedan GET /health, samo na klik),
 // naziv modela i čuvanje. Aplikacija ne šalje zahtjeve dok se adresa ne upiše ovdje.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Radius, Type } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
-import { useDialog, useToast } from '@/components/overlays';
+import { useToast } from '@/components/overlays';
 import { InputRow, Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
 import { useTheme } from '@/theme/theme';
 import { clearServerUrl, getModel, getServerUrl, setModel, setServerUrl } from '@/storage/settings';
-import { deleteToken, loadToken, saveToken } from '@/storage/token';
 import { checkHealth } from '@/api/health';
 
 export default function ServerSettings() {
   const router = useRouter();
   const toast = useToast();
-  const dialog = useDialog();
   const { t } = useI18n();
   const { top, bottom } = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -25,15 +23,7 @@ export default function ServerSettings() {
 
   const [serverUrl, setServerUrlInput] = useState(getServerUrl() ?? '');
   const [model, setModelInput] = useState(getModel());
-  const [token, setToken] = useState('');
-  const [hasToken, setHasToken] = useState(false);
   const [testing, setTesting] = useState(false);
-
-  useEffect(() => {
-    loadToken()
-      .then((value) => setHasToken(value !== null && value !== ''))
-      .catch(() => setHasToken(false));
-  }, []);
 
   const save = async () => {
     const trimmedUrl = serverUrl.trim();
@@ -46,37 +36,10 @@ export default function ServerSettings() {
       clearServerUrl();
     }
     setModel(model);
-    if (token.trim()) {
-      try {
-        await saveToken(token.trim());
-        setToken('');
-        setHasToken(true);
-      } catch {
-        toast.show(t('errorGeneric'), 'error');
-        return;
-      }
-    }
     toast.show(t('settingsSaved'));
   };
 
-  const removeToken = async () => {
-    const ok = await dialog.confirm({
-      title: t('settingsRemoveToken'),
-      confirmText: t('delete'),
-      cancelText: t('cancel'),
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await deleteToken();
-      setHasToken(false);
-      toast.show(t('settingsTokenRemoved'));
-    } catch {
-      toast.show(t('errorGeneric'), 'error');
-    }
-  };
-
-  // Jedan zahtjev na /health, samo na klik. Token iz sigurnog spremnika (web: localStorage).
+  // Jedan zahtjev na /health, samo na klik. Bez tokena: prijava se radi u aplikaciji (računi).
   const testConnection = async () => {
     if (testing) return;
     const url = serverUrl.trim();
@@ -84,18 +47,8 @@ export default function ServerSettings() {
       toast.show(t('testNoUrl'), 'error');
       return;
     }
-    let stored: string | null = null;
-    try {
-      stored = await loadToken();
-    } catch {
-      stored = null;
-    }
-    if (!stored) {
-      toast.show(t('testNoToken'), 'error');
-      return;
-    }
     setTesting(true);
-    const result = await checkHealth(url, stored);
+    const result = await checkHealth(url);
     setTesting(false);
     switch (result.kind) {
       case 'ok':
@@ -132,21 +85,13 @@ export default function ServerSettings() {
             placeholder="https://"
             keyboardType="url"
           />
-          <InputRow
-            label={t('settingsToken')}
-            value={token}
-            onChangeText={setToken}
-            placeholder={hasToken ? t('tokenStored') : t('tokenEmpty')}
-            secure
-          />
           <Row
             label={testing ? t('testBusy') : t('testConnection')}
             onPress={testConnection}
             disabled={testing}
             right={testing ? <ActivityIndicator color={colors.accent} /> : undefined}
-            last={!hasToken}
+            last
           />
-          {hasToken ? <Row label={t('settingsRemoveToken')} danger onPress={removeToken} last /> : null}
         </Section>
 
         <Section title={t('sectionModel')} footer={t('modelHint')}>

@@ -37,7 +37,7 @@ describe('buildHistory', () => {
 
 describe('errorKeyFor', () => {
   it('mapira kodove servera na ključeve prijevoda', () => {
-    expect(errorKeyFor('unauthorized')).toBe('testUnauthorized');
+    expect(errorKeyFor('unauthorized')).toBe('sessionExpired');
     expect(errorKeyFor('model_not_found')).toBe('errModelNotFound');
     expect(errorKeyFor('timeout')).toBe('testTimeout');
     expect(errorKeyFor('network')).toBe('testUnreachable');

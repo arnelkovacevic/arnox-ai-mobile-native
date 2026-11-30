@@ -2,12 +2,20 @@
 import type { ChatTurn } from '@/api/chat';
 import type { Message } from '@/utils/interfaces';
 
-export const HISTORY_MAX_MESSAGES = 20;
-// Mora biti ispod limita servera (32000 znakova ukupno).
-export const HISTORY_MAX_CHARS = 30000;
+// Klijent šalje najviše 50 poruka (limit servera) i 20000 znakova. Znakovi su ispod 32000 (limit servera)
+// i ispod 64 KB tijela zahtjeva, čak i za trobajtne znakove. Server dalje bira po budžetu tokena.
+export const HISTORY_MAX_MESSAGES = 50;
+export const HISTORY_MAX_CHARS = 20000;
+
+export interface HistoryInfo {
+  turns: ChatTurn[];
+  // Broj poruka koje su izostavljene zbog limita poruka ili znakova (ne računa prazne poruke).
+  dropped: number;
+}
 
 // Pretvara poruke iz baze u ture za server: najnovije, bez praznih, u granicama limita.
-export function buildHistory(messages: Message[], maxChars: number = HISTORY_MAX_CHARS): ChatTurn[] {
+// Vraća i broj izostavljenih poruka, da se korisniku ne skriva skraćivanje.
+export function buildHistoryInfo(messages: Message[], maxChars: number = HISTORY_MAX_CHARS): HistoryInfo {
   const turns: ChatTurn[] = messages
     .filter((m) => m.content.trim().length > 0)
     .map((m) => ({ role: m.role === 'bot' ? 'assistant' : 'user', content: m.content }) as ChatTurn);
@@ -22,11 +30,16 @@ export function buildHistory(messages: Message[], maxChars: number = HISTORY_MAX
   if (recent.length === 1 && recent[0].content.length > maxChars) {
     recent = [{ ...recent[0], content: recent[0].content.slice(0, maxChars) }];
   }
-  return recent;
+  return { turns: recent, dropped: turns.length - recent.length };
+}
+
+export function buildHistory(messages: Message[], maxChars: number = HISTORY_MAX_CHARS): ChatTurn[] {
+  return buildHistoryInfo(messages, maxChars).turns;
 }
 
 export type ErrorKey =
   | 'testUnauthorized'
+  | 'sessionExpired'
   | 'testUnreachable'
   | 'testTimeout'
   | 'errModelNotFound'
@@ -50,7 +63,7 @@ export function errorKeyFor(code: string): ErrorKey {
     case 'no_token':
       return 'testNoToken';
     case 'unauthorized':
-      return 'testUnauthorized';
+      return 'sessionExpired';
     case 'network':
       return 'testUnreachable';
     case 'timeout':

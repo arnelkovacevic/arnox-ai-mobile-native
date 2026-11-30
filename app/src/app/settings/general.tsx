@@ -197,10 +197,10 @@ function AccentRow({ label, onPress, dot, name }: { label: string; onPress: () =
   return (
     <View style={[styles.rowWrap, styles.rowBorder]}>
       <Pressable style={styles.row} onPress={onPress}>
-        <Text style={styles.rowLabel}>{label}</Text>
+        <Text style={[styles.rowLabel, { flex: 1 }]}>{label}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: dot }} />
           <Text style={{ color: colors.textSecondary, fontSize: 16 }}>{name}</Text>
+          <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: dot }} />
         </View>
       </Pressable>
     </View>

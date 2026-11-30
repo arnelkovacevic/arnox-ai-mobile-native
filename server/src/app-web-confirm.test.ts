@@ -11,6 +11,8 @@ import { createWebSearchTool } from './tools/web-search.js';
 import type { SearchProvider } from './tools/search.js';
 import type { NetDeps } from './tools/web-fetch.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'g'.repeat(48);
 let fake: FakeOllama;
@@ -43,7 +45,7 @@ before(async () => {
   fake = await startFakeOllama();
   fake.setMode('tools-confirm');
   confirms = new ConfirmRegistry();
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: { ...loadConfig({ SERVER_TOKEN: TOKEN }) },
     ollama: createOllamaClient(fake.url, 2000),
     log: () => {},
@@ -69,7 +71,7 @@ test('odbijena potvrda: web alat se ne izvršava i nijedan zahtjev ne odlazi', a
   const reader = (
     await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
       body: JSON.stringify({ model: 'alfa:1b', messages: [{ role: 'user', content: 'x' }], tools: true, enabledTools: ['danger'] }),
     })
   ).body!.getReader();
@@ -87,7 +89,7 @@ test('odbijena potvrda: web alat se ne izvršava i nijedan zahtjev ne odlazi', a
   assert.equal(netCalls, 0, 'prije odluke nema zahtjeva');
   await fetch(base + '/tool/confirm', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
     body: JSON.stringify({ id, approve: false }),
   });
   for (;;) {

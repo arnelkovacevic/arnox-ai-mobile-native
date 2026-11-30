@@ -44,6 +44,8 @@ export interface MessageMeta {
   finishedAt?: number;
   // Provjera odgovora kad je pretraga bila uključena (null: nije provjeravano).
   webCheck?: 'cited' | 'uncited' | null;
+  // Koliko starijih poruka nije poslato modelu (budžet konteksta). 0 ili izostavljeno: sve je poslato.
+  contextTrimmed?: number;
 }
 
 export interface StoredMessage {
@@ -363,3 +365,69 @@ export async function setToolsOff(db: DbQuery, id: number, names: string[]): Pro
   const clean = [...new Set(names.filter((n) => typeof n === 'string' && /^[a-z_]{1,40}$/.test(n)))];
   await db.runAsync('UPDATE conversations SET tools_off = ? WHERE id = ?', JSON.stringify(clean), id);
 }
+
+// Prilog razgovora (lokalni zapis; tekst i dijelovi su na serveru).
+export interface AttachmentRow {
+  id: number;
+  serverId: number;
+  conversationId: number;
+  kind: 'pdf' | 'csv';
+  name: string;
+  size: number;
+  units: number;
+  chunks: number;
+}
+
+export interface NewAttachment {
+  serverId: number;
+  kind: 'pdf' | 'csv';
+  name: string;
+  size: number;
+  units: number;
+  chunks: number;
+}
+
+export async function addAttachment(db: DbQuery, conversationId: number, a: NewAttachment): Promise<number> {
+  const res = await db.runAsync(
+    'INSERT INTO attachments (server_id, conversation_id, kind, name, size, units, chunks) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    a.serverId,
+    conversationId,
+    a.kind,
+    a.name,
+    a.size,
+    a.units,
+    a.chunks
+  );
+  return Number(res.lastInsertRowId);
+}
+
+export async function listAttachments(db: DbQuery, conversationId: number): Promise<AttachmentRow[]> {
+  const rows = await db.getAllAsync<{
+    id: number;
+    server_id: number;
+    conversation_id: number;
+    kind: 'pdf' | 'csv';
+    name: string;
+    size: number;
+    units: number;
+    chunks: number;
+  }>(
+    'SELECT id, server_id, conversation_id, kind, name, size, units, chunks FROM attachments WHERE conversation_id = ? ORDER BY id ASC',
+    conversationId
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    serverId: r.server_id,
+    conversationId: r.conversation_id,
+    kind: r.kind,
+    name: r.name,
+    size: r.size,
+    units: r.units,
+    chunks: r.chunks,
+  }));
+}
+
+export async function deleteAttachmentRow(db: DbQuery, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM attachments WHERE id = ?', id);
+}
+

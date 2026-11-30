@@ -22,6 +22,7 @@ import { useTheme } from '@/theme/theme';
 import { getFullName, getNickname, getProfilePhoto } from '@/storage/settings';
 import { profileInitials } from '@/profile/initials';
 
+
 const brandMark = require('@/assets/images/logo.png');
 
 type IconName = ComponentProps<typeof Ionicons>['name'];

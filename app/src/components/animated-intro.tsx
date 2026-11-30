@@ -1,23 +1,21 @@
-// Uvod (intro): staklena kartica sa logoom u sredini, prsten koji se lagano okreće, naslovi koji se
+// Uvod (intro): planeta ARNOX AI STUDIO sa orbitama i satelitima (intro-planet.tsx), naslovi koji se
 // rastvaraju riječ po riječ (ista pet rečenica), i staklena pilula "Počni". Boje dolaze iz teme
-// (naglasak). Ako je u sistemu uključeno "smanji animacije", bez okretanja i uz kraće prelaze.
+// (naglasak). Ako je u sistemu uključeno "smanji kretanje", orbite miruju i prelazi su kraći.
 import { memo, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   interpolate,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
-  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { BlurView } from 'expo-blur';
 import { useI18n } from '@/i18n';
 import { Radius, type Palette } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
-
-const logo = require('@/assets/images/brand-logo.webp');
+import { IntroPlanet } from '@/components/intro-planet';
 
 // Vrijeme (ms): ulazak, zadržavanje, izlazak.
 const ENTER_MS = 900;
@@ -40,9 +38,7 @@ function Word({ word, index, count, enter, styles }: {
       transform: [{ translateY: (1 - p) * 10 }, { scale: 0.96 + p * 0.04 }],
     };
   });
-  return (
-    <Animated.Text style={[styles.word, style]}>{word}</Animated.Text>
-  );
+  return <Animated.Text style={[styles.word, style]}>{word}</Animated.Text>;
 }
 
 function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
@@ -54,10 +50,9 @@ function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
   const [reduce, setReduce] = useState(false);
 
   const enter = useSharedValue(0);
-  const ring = useSharedValue(0);
   const button = useSharedValue(0);
 
-  // Sistemsko "smanji animacije".
+  // Sistemsko "smanji kretanje".
   useEffect(() => {
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled().then((v) => {
@@ -67,12 +62,6 @@ function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
       mounted = false;
     };
   }, []);
-
-  // Prsten se okreće polako (ili stoji ako je smanjeno kretanje).
-  useEffect(() => {
-    if (reduce) return;
-    ring.value = withRepeat(withTiming(360, { duration: 14000, easing: Easing.linear }), -1, false);
-  }, [reduce, ring]);
 
   // Dugme se pojavi nakon uvoda.
   useEffect(() => {
@@ -97,7 +86,6 @@ function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
     };
   }, [index, reduce, enter, titles.length]);
 
-  const ringStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${ring.value}deg` }] }));
   const buttonStyle = useAnimatedStyle(() => ({
     opacity: button.value,
     transform: [{ translateY: (1 - button.value) * 12 }],
@@ -108,12 +96,7 @@ function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
   return (
     <View style={styles.wrap}>
       <View style={styles.center}>
-        <View style={styles.ringBox}>
-          <Animated.View style={[styles.ring, ringStyle]} />
-          <BlurView intensity={55} tint={scheme === 'dark' ? 'dark' : 'light'} style={styles.glass}>
-            <Image source={logo} style={styles.logo} resizeMode="contain" />
-          </BlurView>
-        </View>
+        <IntroPlanet reduce={reduce} />
 
         <View style={styles.titleBox} accessibilityLiveRegion="polite">
           <View style={styles.titleRow}>
@@ -144,41 +127,13 @@ function makeStyles(c: Palette) {
     wrap: {
       flex: 1,
       justifyContent: 'space-between',
-      paddingTop: 120,
+      paddingTop: 80,
       paddingBottom: 60,
       paddingHorizontal: 24,
     },
     center: {
       alignItems: 'center',
-      gap: 44,
-    },
-    ringBox: {
-      width: 300,
-      height: 300,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    ring: {
-      ...StyleSheet.absoluteFill,
-      borderRadius: 150,
-      borderWidth: 2,
-      borderColor: 'transparent',
-      borderTopColor: c.accent,
-      borderRightColor: `${c.accent}55`,
-    },
-    glass: {
-      width: 240,
-      paddingVertical: 34,
-      paddingHorizontal: 22,
-      borderRadius: 40,
-      overflow: 'hidden',
-      alignItems: 'center',
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: c.border,
-    },
-    logo: {
-      width: 196,
-      height: 79,
+      gap: 16,
     },
     titleBox: {
       minHeight: 110,

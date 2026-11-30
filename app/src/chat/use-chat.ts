@@ -1,7 +1,7 @@
 // Hook za razgovor. Čuva poruke (sa ID-jevima iz baze), šalje ih serveru, prikazuje tokene dok stižu,
 // i nudi: regeneraciju zadnjeg odgovora, uređivanje korisničke poruke, izbor modela i sistemski prompt
 // po razgovoru. Stop prekida zahtjev. Greške idu preko onNotice (Toast), nikad Alert.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatError, respondToolConfirm, streamChat, type ChatTurn, type DoneMeta, type SourceItem, type SourcesEvent, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
 import { useSQLiteContext } from '@/db';
 import {
@@ -20,6 +20,10 @@ import {
   listSourcesByConversation,
   setConversationWebMode,
   setConversationModel,
+  addAttachment,
+  deleteAttachmentRow,
+  listAttachments,
+  type AttachmentRow,
   type WebMode,
   type MessageMeta,
 
@@ -34,10 +38,13 @@ import { loadToken } from '@/storage/token';
 import { getModel, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
 import type { Message, ToolView } from '@/utils/interfaces';
-import { errorKeyFor } from './history';
-import { buildRequestMessages, editTarget, estimateTokens, regenerateTarget, type PlainMessage } from './plan';
+import { buildHistory, errorKeyFor } from './history';
+import { buildRequestInfo, editTarget, regenerateTarget, type PlainMessage } from './plan';
+import { CONTEXT_BUDGET_TOKENS, keptHistoryTokens } from './context';
 import { hapticDone, hapticStop } from '@/platform/feedback';
-import { buildToolRequest, defaultMasterOn, webNote } from './tools-state';
+import { attachmentsSentToModel, buildToolRequest, defaultMasterOn, webNote } from './tools-state';
+import { attachErrorKey } from './attachments-state';
+import { AttachmentApiError, deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -66,6 +73,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const [liveTools, setLiveTools] = useState<ToolView[]>([]);
   const [thinkText, setThinkText] = useState('');
   const [webMode, setWebModeState] = useState<WebMode>('off');
+  const [attachments, setAttachments] = useState<AttachmentRow[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const attachmentsRef = useRef<AttachmentRow[]>([]);
 
   const chatIdRef = useRef<number | null>(chatId);
   const modelRef = useRef<string>(model);
@@ -140,7 +150,10 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         void refreshCaps(convModel);
         const toolMap = await listToolEventsByConversation(db, chatId);
         const sourceMap = await listSourcesByConversation(db, chatId);
+        const attRows = await listAttachments(db, chatId);
+        attachmentsRef.current = attRows;
         if (cancelled) return;
+        setAttachments(attRows);
         setMessages(
           rows.map((r) => ({
             ...r,
@@ -172,12 +185,18 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
 
   // Zajednički tok: šalje zahtjev i čuva odgovor (u bazi i u listi). Vraća se kad je sve završeno.
   const runStream = useCallback(
-    async (convId: number, requestMessages: ChatTurn[], isNewChat: boolean) => {
+    async (convId: number, requestMessages: ChatTurn[], isNewChat: boolean, clientDropped: number) => {
+      // Broj izbačenih starijih poruka (klijent + server), prijavljuje se ispod odgovora.
+      let contextTrimmed = clientDropped;
       const serverUrl = getServerUrl();
       if (!serverUrl) {
         onNotice(t('serverNotConfigured'), 'error');
         return;
       }
+      // Prilozi idu modelu samo kad je pretraga priloga uključena (inače model ne vidi prilog).
+      const attachIds = attachmentsSentToModel(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, attachmentsRef.current.length)
+        ? attachmentsRef.current.map((a) => a.serverId)
+        : [];
       let token: string | null = null;
       try {
         token = await loadToken();
@@ -213,7 +232,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
           messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
           think: thinkingRef.current && supportsRef.current,
           // Alati: glavni prekidač + lista uključenih alata (pretraga se šalje samo ako nije isključena).
-          ...buildToolRequest(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, webRef.current),
+          ...buildToolRequest(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, webRef.current, attachIds.length > 0),
+          attachments: attachIds,
           onThinking: (piece) => {
             thinkAcc += piece;
             setThinkText(thinkAcc);
@@ -235,6 +255,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
                 : t
             );
             setLiveTools(collected);
+          },
+          onContextTrimmed: (dropped: number) => {
+            contextTrimmed += dropped;
           },
           onSources: (ev: SourcesEvent) => {
             sources = [...sources, ...ev.items.map(({ n, title, url, domain }: SourceItem) => ({ n, title, url, domain }))];
@@ -278,6 +301,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
               doneReason: outcome === 'aborted' ? 'aborted' : (doneMeta?.done_reason ?? 'stop'),
               finishedAt: Date.now(),
               webCheck: doneMeta?.web_check ?? null,
+              contextTrimmed,
             };
             const botId = await addMessage(db, convId, 'bot', partial, meta);
             if (sources.length > 0) await addSources(db, botId, sources);
@@ -350,7 +374,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       const userMessage: Message = { id: userId, role: 'user', content: text };
       const next = [...messagesRef.current, userMessage];
       setMessages(next);
-      await runStream(id, buildRequestMessages(systemRef.current, next as PlainMessage[]), isNewChat);
+      const req = buildRequestInfo(systemRef.current, next as PlainMessage[]);
+      await runStream(id, req.messages, isNewChat, req.dropped);
     },
     [db, onNotice, runStream, t]
   );
@@ -371,7 +396,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     }
     const kept = messagesRef.current.slice(0, index + 1);
     setMessages(kept);
-    await runStream(id, buildRequestMessages(systemRef.current, kept as PlainMessage[]), false);
+    const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
+    await runStream(id, req.messages, false, req.dropped);
   }, [db, onNotice, runStream, t]);
 
   // Uređivanje: korisnička poruka se mijenja, sve poslije nje se briše, i odgovor se traži ponovo.
@@ -391,7 +417,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       }
       const kept = messagesRef.current.slice(0, index).concat({ ...messagesRef.current[index], content: text });
       setMessages(kept);
-      await runStream(id, buildRequestMessages(systemRef.current, kept as PlainMessage[]), false);
+      const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
+      await runStream(id, req.messages, false, req.dropped);
     },
     [db, onNotice, runStream, t]
   );
@@ -429,6 +456,54 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       if (id !== null) await setToolsEnabled(db, id, on).catch(() => undefined);
     },
     [db]
+  );
+
+  // Prilog razgovora: upload na server, pa lokalni zapis za prikaz.
+  const attachFile = useCallback(
+    async (file: PickedFile) => {
+      const id = chatIdRef.current;
+      if (id === null) return;
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!serverUrl || !token) {
+        onNotice(t('serverNotConfigured'), 'error');
+        return;
+      }
+      setAttaching(true);
+      try {
+        const up = await uploadAttachment(serverUrl, token, file);
+        await addAttachment(db, id, up);
+        const rows = await listAttachments(db, id);
+        attachmentsRef.current = rows;
+        setAttachments(rows);
+      } catch (err) {
+        const code = err instanceof AttachmentApiError ? err.code : 'server_error';
+        onNotice(t(attachErrorKey(code)), 'error');
+      } finally {
+        setAttaching(false);
+      }
+    },
+    [db, onNotice, t]
+  );
+
+  // Brisanje priloga: prvo na serveru (ako ne uspije, lokalni zapis ostaje), pa lokalno.
+  const removeAttachment = useCallback(
+    async (row: AttachmentRow) => {
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      try {
+        if (serverUrl && token) await deleteAttachment(serverUrl, token, row.serverId);
+      } catch (err) {
+        const code = err instanceof AttachmentApiError ? err.code : 'server_error';
+        onNotice(t(attachErrorKey(code)), 'error');
+        return;
+      }
+      await deleteAttachmentRow(db, row.id);
+      const rows = await listAttachments(db, row.conversationId);
+      attachmentsRef.current = rows;
+      setAttachments(rows);
+    },
+    [db, onNotice, t]
   );
 
   // Pretraga na webu: isključeno / auto / uvijek (za ovaj razgovor).
@@ -501,9 +576,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     [db, onNotice, t]
   );
 
-  // Procjena konteksta (nije tačno brojanje tokena modela).
-  const contextText = [systemPrompt, ...messages.map((m) => m.content)];
-  const contextTokens = estimateTokens(contextText);
+  // Indikator konteksta: procijenjeni tokeni istorije koja stane u budžet (nije tačno brojanje modela).
+  const contextTokens = useMemo(() => keptHistoryTokens(buildHistory(messages)), [messages]);
+  const contextBudget = CONTEXT_BUDGET_TOKENS;
 
   // Ručno preimenovanje razgovora (iz izbornika razgovora).
   const rename = useCallback(
@@ -529,6 +604,11 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     setTools,
     webMode,
     setWebMode,
+    attachments,
+    attaching,
+    attachFile,
+    removeAttachment,
+    attachmentsOff: attachments.length > 0 && !attachmentsSentToModel(toolsEnabled, supportsTools, toolsOff, attachments.length),
     liveTools,
     thinkText,
     messages,
@@ -538,6 +618,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     systemPrompt,
     contextCount: messages.length,
     contextTokens,
+    contextBudget,
     send,
     regenerate,
     edit,

@@ -2,6 +2,9 @@
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
+import { AttachmentStore } from './attachments/store.js';
+import { AccountStore } from './auth/store.js';
+import { createSearchAttachmentTool } from './attachments/search-tool.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import { duckDuckGo } from './tools/search.js';
@@ -33,11 +36,22 @@ const tools = [
   createWebSearchTool({ net: realNet, provider: duckDuckGo, log: (line) => console.log(line) }),
 ];
 
+// Prilozi: baza na disku; alat search_attachment dobija id-jeve priloga svakog zahtjeva.
+const attachments = new AttachmentStore(config.attachmentsDbPath);
+// Računi i sesije: baza na disku. Prijava se radi kroz /auth/login.
+const accounts = new AccountStore(config.accountsDbPath);
+
 const app = createApp({
   config,
   ollama: createOllamaClient(),
   log: (line) => console.log(line),
   tools,
+  accounts,
+  attachments,
+  toolsFor: ({ attachmentIds }) => [
+    ...tools,
+    createSearchAttachmentTool(attachments, attachmentIds, (line) => console.log(line)),
+  ],
 });
 
 const server = createServer(app);

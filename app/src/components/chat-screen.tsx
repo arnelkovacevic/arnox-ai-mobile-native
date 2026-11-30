@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -22,7 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Layout, Type, Radius, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import type { Message } from '@/utils/interfaces';
-import type { MessageMeta } from '@/db/conversations';
+import type { AttachmentRow, MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
@@ -31,6 +32,9 @@ import { ThinkingBlock } from '@/components/thinking-block';
 import { MessageDetails } from '@/components/message-details';
 import { MessageInput } from '@/components/message-input';
 import { PlusSheet } from '@/components/plus-sheet';
+import { AttachmentStrip } from '@/components/attachment-strip';
+import * as DocumentPicker from 'expo-document-picker';
+import { checkPickedFile } from '@/chat/attachments-state';
 import { ModelSheet } from '@/components/model-sheet';
 import { useActionSheet, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
@@ -100,7 +104,41 @@ export function ChatScreen({ chatId }: Props) {
   );
 
   const chat = useChat({ chatId, onChatCreated, onNotice, onConfirmRequest });
-  const { title, messages, phase, streamText, model, contextTokens, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools, toolsOff, thinkText } = chat;
+
+  // Dodavanje priloga: samo PDF i CSV, do 10 MB. Prilog pripada razgovoru (ne novom, još neposlanom).
+  const pickAttachment = async () => {
+    if (chatId === null) {
+      toast.show(t('attachNoChat'));
+      return;
+    }
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'text/csv', 'text/plain'],
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+    if (res.canceled || res.assets.length === 0) return;
+    const asset = res.assets[0];
+    const check = checkPickedFile(asset.mimeType ?? '', asset.size);
+    if (!check.ok) {
+      toast.show(t(check.reason === 'size' ? 'attachErrTooLarge' : 'attachErrType'), 'error');
+      return;
+    }
+    await chat.attachFile({ uri: asset.uri, name: asset.name, mimeType: asset.mimeType ?? '' });
+  };
+
+  const removeAttachment = (row: AttachmentRow) => {
+    void (async () => {
+      const ok = await dialog.confirm({
+        title: t('attachRemoveTitle'),
+        message: t('attachRemoveBody'),
+        confirmText: t('delete'),
+        cancelText: t('cancel'),
+      });
+      if (ok) await chat.removeAttachment(row);
+    })();
+  };
+  const { title, messages, phase, streamText, model, contextTokens, contextBudget, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools, toolsOff, thinkText } = chat;
+  const { attachments, attaching, attachmentsOff } = chat;
   const [plusOpen, setPlusOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const busy = phase !== 'idle';
@@ -270,9 +308,7 @@ export function ChatScreen({ chatId }: Props) {
   return (
     <View style={styles.page}>
       <View style={[styles.topBar, { paddingTop: top + 6 }]}>
-        <Pressable style={styles.roundButton} onPress={openMenu} accessibilityLabel={t('chats')}>
-          <Ionicons name="menu" size={22} color={colors.icon} />
-        </Pressable>
+        <GlassIconButton onPress={openMenu} label={t('chats')} icon="menu" />
 
         <Pressable style={styles.titlePill} onPress={openChatOptions} disabled={chatId === null && messages.length === 0}>
           <Text style={styles.titleText} numberOfLines={1}>
@@ -282,15 +318,18 @@ export function ChatScreen({ chatId }: Props) {
         </Pressable>
 
         <View style={styles.topRight}>
-          {contextTokens > 0 ? <Text style={styles.tokens}>{`${contextTokens} tokens`}</Text> : null}
-          <Pressable style={styles.roundButton} onPress={() => router.push('/new')} accessibilityLabel={t('newChat')}>
-            <Ionicons name="create-outline" size={22} color={colors.icon} />
-          </Pressable>
+          <Text style={styles.tokens}>{t('contextIndicator', { used: String(contextTokens), budget: String(contextBudget) })}</Text>
+          <GlassIconButton onPress={() => router.push('/new')} label={t('newChat')} icon="create-outline" />
         </View>
       </View>
 
       {empty ? (
-        <View style={styles.greetingWrap}>
+        // ScrollView: kad se otvori tastatura prostor se smanji, pa se sadržaj skroluje
+        // umjesto da izađe gore pod naslov (naziv chata).
+        <ScrollView
+          style={styles.greetingScroll}
+          contentContainerStyle={styles.greetingWrap}
+          keyboardShouldPersistTaps="handled">
           <Image source={logo} style={styles.logo} />
           <Text style={styles.greeting}>{t('greeting')}</Text>
           <View style={styles.suggestions}>
@@ -300,7 +339,7 @@ export function ChatScreen({ chatId }: Props) {
               </Pressable>
             ))}
           </View>
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           ref={listRef}
@@ -344,6 +383,12 @@ export function ChatScreen({ chatId }: Props) {
       ) : null}
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <AttachmentStrip
+          items={attachments}
+          attaching={attaching}
+          modelCannotSee={attachmentsOff}
+          onRemove={removeAttachment}
+        />
         <MessageInput
           value={draft}
           onChangeText={setDraft}
@@ -369,6 +414,11 @@ export function ChatScreen({ chatId }: Props) {
         onTool={(key, on) => void chat.setToolOn(key, on)}
         webMode={chat.webMode}
         onWebMode={(mode) => void chat.setWebMode(mode)}
+        attachmentCount={attachments.length}
+        onAddFile={() => {
+          setPlusOpen(false);
+          void pickAttachment();
+        }}
       />
       <ModelSheet
         visible={modelOpen}
@@ -397,12 +447,15 @@ function makeStyles(c: Palette) {
       paddingBottom: 8,
       gap: 8,
     },
-    roundButton: {
+    glassButton: {
       width: Layout.iconButton,
       height: Layout.iconButton,
       borderRadius: Layout.iconButton / 2,
+      overflow: 'hidden',
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
     },
     titlePill: {
       flex: 1,
@@ -430,8 +483,11 @@ function makeStyles(c: Palette) {
       fontSize: Type.small,
       fontVariant: ['tabular-nums'],
     },
-    greetingWrap: {
+    greetingScroll: {
       flex: 1,
+    },
+    greetingWrap: {
+      flexGrow: 1,
       alignItems: 'center',
       justifyContent: 'center',
       gap: 14,
@@ -541,4 +597,16 @@ function makeStyles(c: Palette) {
       fontWeight: '500',
     },
   });
+}
+
+// Okruglo stakleno dugme u gornjoj traci (blur pozadina, tanka ivica).
+function GlassIconButton({ onPress, label, icon }: { onPress: () => void; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }) {
+  const { colors, scheme } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <Pressable style={styles.glassButton} onPress={onPress} accessibilityLabel={label}>
+      <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+      <Ionicons name={icon} size={22} color={colors.icon} />
+    </Pressable>
+  );
 }

@@ -12,9 +12,9 @@ export type HealthResult =
 
 export const HEALTH_TIMEOUT_MS = 8000;
 
+// Bez tokena: /health je javan (ne vraća sadržaj razgovora). Prijava se radi kroz modal za račune.
 export async function checkHealth(
   rawUrl: string,
-  token: string,
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = HEALTH_TIMEOUT_MS
 ): Promise<HealthResult> {
@@ -26,7 +26,7 @@ export async function checkHealth(
   try {
     const res = await fetchImpl(`${base}/health`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
     if (res.status === 401) return { kind: 'unauthorized' };

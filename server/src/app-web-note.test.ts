@@ -8,6 +8,8 @@ import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 import { defaultTools, type Tool } from './tools/registry.js';
 import { startFakeOllama, type FakeOllama, type FakeMode } from './test/fake-ollama.js';
+import { testAuth } from './test/auth-helper.js';
+const AUTH = testAuth();
 
 const TOKEN = 'h'.repeat(48);
 // Sat: 29. novembar 2026. u 23:30 UTC je već 30. novembar u Rimu (ponedjeljak).
@@ -32,7 +34,7 @@ const webStub: Tool = {
 };
 
 async function start(tools: Tool[]): Promise<void> {
-  const app = createApp({
+  const app = createApp({ accounts: AUTH.store,
     config: { ...loadConfig({ SERVER_TOKEN: TOKEN }) },
     ollama: createOllamaClient(fake.url, 2000),
     log: () => {},
@@ -55,7 +57,7 @@ async function run(enabledTools: string[], mode: FakeMode): Promise<string> {
   fake.setMode(mode);
   const res = await fetch(base + '/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
     body: JSON.stringify({ model: 'alfa:1b', messages: [{ role: 'user', content: 'Ko je pobijedio?' }], tools: true, enabledTools }),
   });
   return res.text();

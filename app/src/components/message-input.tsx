@@ -11,6 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
+import { messageLength } from '@/chat/attachments-state';
 
 interface Props {
   value: string;
@@ -44,13 +45,18 @@ export function MessageInput({
   const [focused, setFocused] = useState(false);
   const hasText = value.trim().length > 0;
   const expanded = focused || hasText || editing;
+  const len = messageLength(value);
 
   const sendButton = busy ? (
     <Pressable style={styles.sendButton} onPress={onStop} accessibilityLabel={t('chatStop')}>
       <Ionicons name="stop" size={16} color={colors.accentText} />
     </Pressable>
   ) : hasText ? (
-    <Pressable style={styles.sendButton} onPress={onSend} accessibilityLabel={t('send')}>
+    <Pressable
+      style={[styles.sendButton, len.tooLong && styles.disabled]}
+      onPress={len.tooLong ? undefined : onSend}
+      disabled={len.tooLong}
+      accessibilityLabel={t('send')}>
       <Ionicons name="arrow-up" size={18} color={colors.accentText} />
     </Pressable>
   ) : (
@@ -72,6 +78,8 @@ export function MessageInput({
           </Pressable>
         </View>
       ) : null}
+
+      {len.tooLong ? <Text style={styles.warn}>{t('attachTooLong')}</Text> : null}
 
       <View style={[styles.box, expanded && styles.boxExpanded]}>
         <View style={styles.topRow}>
@@ -112,6 +120,11 @@ export function MessageInput({
               <Ionicons name="chevron-down" size={12} color={colors.textSecondary} />
             </Pressable>
             <View style={styles.spacer} />
+            {len.showCounter ? (
+              <Text style={[styles.counter, len.tooLong && styles.warnText]}>
+                {t('attachCounter', { chars: String(len.chars), max: '8000' })}
+              </Text>
+            ) : null}
             <Pressable disabled style={styles.mic} accessibilityLabel={t('voiceSoon')}>
               <Ionicons name="mic-outline" size={22} color={colors.textSecondary} />
             </Pressable>
@@ -214,6 +227,20 @@ function makeStyles(c: Palette) {
     },
     disabled: {
       opacity: 0.5,
+    },
+    warn: {
+      marginHorizontal: 16,
+      marginBottom: 4,
+      color: c.danger,
+      fontSize: Type.small,
+    },
+    warnText: {
+      color: c.danger,
+    },
+    counter: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+      marginRight: 6,
     },
   });
 }

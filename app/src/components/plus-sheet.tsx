@@ -1,6 +1,7 @@
-// Modal "+" (slika 10): galerija, kamera i datoteka (uskoro), autorizacija i uređaj, alati (ono što
-// je dostupno), konektori i Skills (uskoro). Alati su prekidači po alatu, kao i ranije.
-import { useMemo, type ReactNode } from 'react';
+// Modal "+" (kao na referentnim slikama 14 i 15): grupe kartica sa prekidačima. Sadržaj se skroluje
+// sam (zaglavlje sa X je uvijek vidljivo). "Dodaj datoteku" dodaje prilog. "Strumenti" je sekcija:
+// glavni prekidač, a klik na red otvara listu pojedinačnih alata, svaki sa svojim prekidačem.
+import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
@@ -21,11 +22,15 @@ interface Props {
   onTool: (key: string, on: boolean) => void;
   webMode: WebMode;
   onWebMode: (mode: WebMode) => void;
+  // Broj priloga razgovora (za "Ricerca negli allegati").
+  attachmentCount: number;
+  // Dodavanje datoteke (PDF ili CSV) iz modala.
+  onAddFile: () => void;
 }
 
-const WEB_MODES: WebMode[] = ['off', 'auto', 'always'];
-
 type Styles = ReturnType<typeof makeStyles>;
+
+const WEB_MODES: WebMode[] = ['off', 'auto', 'always'];
 
 function Group({ children, styles }: { children: ReactNode; styles: Styles }) {
   return <View style={styles.group}>{children}</View>;
@@ -37,28 +42,34 @@ function Line({
   value,
   disabled,
   chevron,
+  expanded,
+  onPress,
   switchValue,
   onSwitch,
   badge,
   last,
+  indent,
   styles,
   colors,
 }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   value?: string;
   disabled?: boolean;
   chevron?: boolean;
+  expanded?: boolean;
+  onPress?: () => void;
   switchValue?: boolean;
   onSwitch?: (on: boolean) => void;
   badge?: string;
   last?: boolean;
+  indent?: boolean;
   styles: Styles;
   colors: Palette;
 }) {
-  return (
-    <View style={[styles.line, !last && styles.lineBorder]}>
-      <Ionicons name={icon} size={20} color={disabled ? colors.textSecondary : colors.icon} />
+  const body = (
+    <>
+      {icon ? <Ionicons name={icon} size={20} color={disabled ? colors.textSecondary : colors.icon} /> : null}
       <View style={styles.lineText}>
         <Text style={[styles.label, disabled && styles.muted]}>{label}</Text>
         {badge ? <Text style={styles.badge}>{badge}</Text> : null}
@@ -73,62 +84,62 @@ function Line({
           thumbColor="#FFFFFF"
         />
       ) : null}
-      {chevron ? <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} /> : null}
-    </View>
+      {chevron ? (
+        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
+      ) : null}
+    </>
   );
-}
-
-// Tri načina pretrage na webu (isključeno, auto, uvijek) kao segmentirani izbor.
-function WebModeControl({
-  value,
-  disabled,
-  onChange,
-  styles,
-  colors,
-  labels,
-}: {
-  value: WebMode;
-  disabled: boolean;
-  onChange: (mode: WebMode) => void;
-  styles: Styles;
-  colors: Palette;
-  labels: Record<WebMode, string>;
-}) {
   return (
-    <View style={[styles.segment, disabled && { opacity: 0.5 }]}>
-      {WEB_MODES.map((mode) => {
-        const active = value === mode;
-        return (
-          <Pressable
-            key={mode}
-            disabled={disabled}
-            onPress={() => onChange(mode)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active, disabled }}
-            style={[styles.segmentItem, active && { backgroundColor: colors.accent }]}>
-            <Text style={[styles.segmentText, active && { color: colors.accentText }]}>{labels[mode]}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={[styles.line, indent && styles.indent, !last && styles.lineBorder]}>
+      {onPress ? (
+        <Pressable style={styles.lineInner} onPress={onPress} disabled={disabled} accessibilityRole="button">
+          {body}
+        </Pressable>
+      ) : (
+        <View style={styles.lineInner}>{body}</View>
+      )}
     </View>
   );
 }
 
-export function PlusSheet({ visible, onClose, masterOn, supportsTools, toolsOff, onMaster, onTool, webMode, onWebMode }: Props) {
+export function PlusSheet({
+  visible,
+  onClose,
+  masterOn,
+  supportsTools,
+  toolsOff,
+  onMaster,
+  onTool,
+  webMode,
+  onWebMode,
+  attachmentCount,
+  onAddFile,
+}: Props) {
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const rows = toolRows(masterOn, supportsTools, toolsOff, webMode);
-  const webLabels: Record<WebMode, string> = { off: t('webOff'), auto: t('webAuto'), always: t('webAlways') };
   const device = getServerUrl();
   const comingSoon = t('comingSoonShort');
+  const master = masterOn && supportsTools;
+  const webLabels: Record<WebMode, string> = { off: t('webOff'), auto: t('webAuto'), always: t('webAlways') };
+  const byKey = (key: string) => rows.find((r) => r.key === key);
 
   return (
     <BottomSheet visible={visible} title={t('plusTitle')} onClose={onClose}>
       <Group styles={styles}>
         <Line icon="images-outline" label={t('plusGallery')} badge={comingSoon} disabled styles={styles} colors={colors} />
         <Line icon="camera-outline" label={t('plusCamera')} badge={comingSoon} disabled styles={styles} colors={colors} />
-        <Line icon="document-outline" label={t('plusFile')} badge={comingSoon} disabled last styles={styles} colors={colors} />
+        <Line
+          icon="document-attach-outline"
+          label={t('plusFile')}
+          value={attachmentCount > 0 ? String(attachmentCount) : undefined}
+          onPress={onAddFile}
+          last
+          styles={styles}
+          colors={colors}
+        />
       </Group>
 
       <Group styles={styles}>
@@ -147,46 +158,92 @@ export function PlusSheet({ visible, onClose, masterOn, supportsTools, toolsOff,
       <Group styles={styles}>
         <Line
           icon="construct-outline"
-          label={t('toolsMaster')}
+          label={t('toolsSection')}
           badge={supportsTools ? undefined : t('toolsNoSupport')}
-          switchValue={masterOn && supportsTools}
+          switchValue={master}
           onSwitch={onMaster}
           disabled={!supportsTools}
+          chevron
+          expanded={toolsOpen}
+          onPress={() => setToolsOpen((v) => !v)}
+          last={!toolsOpen}
           styles={styles}
           colors={colors}
         />
-        {rows.map((r, index) => {
-          const last = index === rows.length - 1;
-          if (r.key === 'web') {
-            // Pretraga na webu: prekidač je izbor načina (isključeno / auto / uvijek) ispod naziva.
-            return (
-              <View key={r.key} style={[styles.webLine, !last && styles.lineBorder]}>
-                <View style={styles.line}>
-                  <Ionicons name="globe-outline" size={20} color={r.disabled ? colors.textSecondary : colors.icon} />
+        {toolsOpen ? (
+          <>
+            {(['now', 'calc'] as const).map((key) => {
+              const r = byKey(key);
+              if (!r) return null;
+              return (
+                <Line
+                  key={key}
+                  indent
+                  icon={key === 'now' ? 'time-outline' : 'calculator-outline'}
+                  label={t(r.labelKey)}
+                  switchValue={r.on}
+                  onSwitch={(on) => onTool(key, on)}
+                  disabled={r.disabled}
+                  styles={styles}
+                  colors={colors}
+                />
+              );
+            })}
+            <View style={[styles.line, styles.indent, styles.lineBorder]}>
+              <View style={styles.webBlock}>
+                <View style={styles.lineInner}>
+                  <Ionicons name="globe-outline" size={20} color={master ? colors.icon : colors.textSecondary} />
                   <View style={styles.lineText}>
-                    <Text style={[styles.label, r.disabled && styles.muted]}>{t(r.labelKey)}</Text>
+                    <Text style={[styles.label, !master && styles.muted]}>{t('toolWeb')}</Text>
                   </View>
+                  <Switch
+                    value={webMode !== 'off'}
+                    disabled={!master}
+                    onValueChange={(on) => onWebMode(on ? 'auto' : 'off')}
+                    trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+                    thumbColor="#FFFFFF"
+                  />
                 </View>
-                <WebModeControl value={webMode} disabled={r.disabled} onChange={onWebMode} styles={styles} colors={colors} labels={webLabels} />
-                <Text style={styles.hint}>{t('webHint')}</Text>
+                {webMode !== 'off' || !master ? (
+                  <View style={[styles.segment, !master && { opacity: 0.5 }]}>
+                    {WEB_MODES.map((mode) => {
+                      const active = webMode === mode;
+                      return (
+                        <Pressable
+                          key={mode}
+                          disabled={!master}
+                          onPress={() => onWebMode(mode)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active, disabled: !master }}
+                          style={[styles.segmentItem, active && { backgroundColor: colors.accent }]}>
+                          <Text style={[styles.segmentText, active && { color: colors.accentText }]}>{webLabels[mode]}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                {webMode !== 'off' ? <Text style={styles.hint}>{t('webHint')}</Text> : null}
               </View>
-            );
-          }
-          return (
-            <Line
-              key={r.key}
-              icon={r.key === 'now' ? 'time-outline' : 'calculator-outline'}
-              label={t(r.labelKey)}
-              badge={r.comingSoon ? comingSoon : undefined}
-              switchValue={r.on}
-              onSwitch={(on) => onTool(r.key, on)}
-              disabled={r.disabled}
-              last={last}
-              styles={styles}
-              colors={colors}
-            />
-          );
-        })}
+            </View>
+            {(() => {
+              const r = byKey('attach');
+              if (!r) return null;
+              return (
+                <Line
+                  indent
+                  last
+                  icon="document-attach-outline"
+                  label={t(r.labelKey)}
+                  switchValue={r.on}
+                  onSwitch={(on) => onTool('attach', on)}
+                  disabled={r.disabled}
+                  styles={styles}
+                  colors={colors}
+                />
+              );
+            })()}
+          </>
+        ) : null}
       </Group>
 
       <Group styles={styles}>
@@ -199,35 +256,6 @@ export function PlusSheet({ visible, onClose, masterOn, supportsTools, toolsOff,
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
-    webLine: {
-      paddingVertical: 10,
-      gap: 8,
-    },
-    segment: {
-      flexDirection: 'row',
-      alignSelf: 'stretch',
-      marginLeft: 32,
-      borderRadius: Radius.button,
-      backgroundColor: c.surfaceHigh,
-      padding: 2,
-    },
-    segmentItem: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: 6,
-      borderRadius: Radius.button - 2,
-    },
-    segmentText: {
-      color: c.text,
-      fontSize: Type.small,
-      fontWeight: '600',
-    },
-    hint: {
-      marginLeft: 32,
-      color: c.textSecondary,
-      fontSize: Type.small,
-    },
     group: {
       backgroundColor: c.bg,
       borderRadius: Radius.card,
@@ -237,13 +265,21 @@ function makeStyles(c: Palette) {
     line: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 12,
       minHeight: 52,
+    },
+    lineInner: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
       paddingVertical: 8,
     },
     lineBorder: {
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: c.separator,
+    },
+    indent: {
+      paddingLeft: 30,
     },
     lineText: {
       flex: 1,
@@ -261,6 +297,34 @@ function makeStyles(c: Palette) {
       fontSize: Type.small,
     },
     badge: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+    },
+    webBlock: {
+      flex: 1,
+      paddingVertical: 8,
+      gap: 8,
+    },
+    segment: {
+      flexDirection: 'row',
+      alignSelf: 'stretch',
+      borderRadius: Radius.button,
+      backgroundColor: c.surfaceHigh,
+      padding: 2,
+    },
+    segmentItem: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 6,
+      borderRadius: Radius.button - 2,
+    },
+    segmentText: {
+      color: c.text,
+      fontSize: Type.small,
+      fontWeight: '600',
+    },
+    hint: {
       color: c.textSecondary,
       fontSize: Type.small,
     },
