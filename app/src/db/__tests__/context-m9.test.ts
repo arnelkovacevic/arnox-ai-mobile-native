@@ -12,7 +12,7 @@ describe('skraćivanje konteksta ne briše istoriju u bazi', () => {
   });
 
   it('dug razgovor ostaje potpun u bazi nakon slanja zahtjeva', async () => {
-    const id = await createConversation(db, 'Dug', 'm');
+    const id = await createConversation(db, 'Dug', 'm', null, 'u1');
     for (let i = 0; i < 60; i++) {
       await addMessage(db, id, i % 2 ? 'bot' : 'user', `poruka ${i} ` + 'x'.repeat(300), null);
     }

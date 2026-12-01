@@ -94,12 +94,12 @@ export const Markdown = memo(MarkdownBase);
 function makeStyles(c: Palette) {
   return StyleSheet.create({
     wrap: {
-      gap: 8,
+      gap: 16,
     },
     paragraph: {
       color: c.text,
-      fontSize: Type.body,
-      lineHeight: 23,
+      fontSize: Type.body + 0.4,
+      lineHeight: 23.8,
     },
     list: {
       gap: 4,
@@ -110,15 +110,15 @@ function makeStyles(c: Palette) {
     },
     bullet: {
       color: c.text,
-      fontSize: Type.body,
-      lineHeight: 23,
+      fontSize: Type.body + 0.4,
+      lineHeight: 23.8,
       width: 22,
     },
     listText: {
       flex: 1,
       color: c.text,
-      fontSize: Type.body,
-      lineHeight: 23,
+      fontSize: Type.body + 0.4,
+      lineHeight: 23.8,
     },
     inlineCode: {
       fontFamily: 'Menlo',

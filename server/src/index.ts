@@ -4,11 +4,13 @@ import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { AttachmentStore } from './attachments/store.js';
 import { AccountStore } from './auth/store.js';
+import { HistoryStore } from './history/store.js';
 import { createSearchAttachmentTool } from './attachments/search-tool.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import { duckDuckGo } from './tools/search.js';
 import { realNet } from './tools/web-fetch.js';
+import { FaviconService } from './favicon/favicon.js';
 import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 
@@ -47,7 +49,9 @@ const app = createApp({
   log: (line) => console.log(line),
   tools,
   accounts,
+  history: new HistoryStore(accounts.database()),
   attachments,
+  favicons: new FaviconService(realNet),
   toolsFor: ({ attachmentIds }) => [
     ...tools,
     createSearchAttachmentTool(attachments, attachmentIds, (line) => console.log(line)),

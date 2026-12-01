@@ -73,13 +73,161 @@ export function likePattern(query: string): string {
   return `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
-export async function createConversation(db: DbQuery, title: string, model: string): Promise<number> {
+export async function createConversation(
+  db: DbQuery,
+  title: string,
+  model: string,
+  uuid: string | null = null,
+  owner: string | null = null
+): Promise<number> {
   const res = await db.runAsync(
-    'INSERT INTO conversations (title, model, title_custom) VALUES (?, ?, 0)',
+    'INSERT INTO conversations (title, model, title_custom, uuid, owner_user_id) VALUES (?, ?, 0, ?, ?)',
     makeTitle(title),
-    model
+    model,
+    uuid,
+    owner
   );
   return res.lastInsertRowId;
+}
+
+// Automatski naslov: upisuje se samo dok korisnik nije ručno preimenovao razgovor (title_custom = 0).
+export async function setAutoTitle(db: DbQuery, id: number, title: string): Promise<void> {
+  await db.runAsync('UPDATE conversations SET title = ? WHERE id = ? AND title_custom = 0', title.slice(0, MAX_TITLE), id);
+}
+
+// Lokalni ID razgovora po UUID-u (ili null).
+export async function getConversationIdByUuid(db: DbQuery, uuid: string): Promise<number | null> {
+  const rows = await db.getAllAsync<{ id: number }>('SELECT id FROM conversations WHERE uuid = ?', uuid);
+  return rows[0]?.id ?? null;
+}
+
+// Razgovor koji je došao sa servera: dodaje se sa vlasnikom trenutnog korisnika.
+export async function insertSyncedConversation(
+  db: DbQuery,
+  owner: string,
+  uuid: string,
+  row: { title: string | null; model: string | null; pinned: boolean; createdAt: number; updatedAt: number }
+): Promise<number> {
+  const res = await db.runAsync(
+    'INSERT INTO conversations (title, model, pinned, title_custom, created_at, updated_at, uuid, owner_user_id, server_synced_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)',
+    row.title ?? '',
+    row.model ?? '',
+    row.pinned ? 1 : 0,
+    row.createdAt,
+    row.updatedAt,
+    uuid,
+    owner,
+    row.updatedAt
+  );
+  return res.lastInsertRowId;
+}
+
+// Ažuriranje naslova, modela i prikvačivanja razgovora sa servera (kad nema stavki u redu).
+export async function updateSyncedConversation(
+  db: DbQuery,
+  uuid: string,
+  row: { title: string | null; model: string | null; pinned: boolean; updatedAt: number }
+): Promise<void> {
+  await db.runAsync(
+    'UPDATE conversations SET title = ?, model = ?, pinned = ?, updated_at = ?, server_synced_at = ? WHERE uuid = ?',
+    row.title ?? '',
+    row.model ?? '',
+    row.pinned ? 1 : 0,
+    row.updatedAt,
+    row.updatedAt,
+    uuid
+  );
+}
+
+// Poruka sa servera: dodaje se ako ne postoji (po UUID-u).
+export async function insertSyncedMessage(
+  db: DbQuery,
+  conversationId: number,
+  uuid: string,
+  role: MessageRole,
+  content: string,
+  createdAt: number,
+  meta: MessageMeta | null
+): Promise<void> {
+  await db.runAsync(
+    'INSERT OR IGNORE INTO messages (conversation_id, role, content, meta, uuid, created_at, server_synced_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    conversationId,
+    role,
+    content,
+    meta ? JSON.stringify(meta) : null,
+    uuid,
+    createdAt,
+    createdAt
+  );
+}
+
+// Brisanje lokalnog razgovora po UUID-u (poruke kaskadno).
+export async function deleteConversationByUuid(db: DbQuery, uuid: string): Promise<void> {
+  await db.runAsync('DELETE FROM conversations WHERE uuid = ?', uuid);
+}
+
+// Označava poruke kao poslane na server.
+export async function markMessagesSynced(db: DbQuery, uuids: string[], at: number): Promise<void> {
+  for (const uuid of uuids) {
+    await db.runAsync('UPDATE messages SET server_synced_at = ? WHERE uuid = ?', at, uuid);
+  }
+}
+
+export interface MessageRowForSync {
+  id: number;
+  uuid: string;
+  role: MessageRole;
+  content: string;
+  created_at: number;
+  meta: string | null;
+}
+
+// Poruke razgovora koje još nisu na serveru (za batch upsert), najstarije prvo.
+export async function listUnsyncedMessages(
+  db: DbQuery,
+  conversationId: number,
+  limit: number
+): Promise<MessageRowForSync[]> {
+  return db.getAllAsync(
+    'SELECT id, uuid, role, content, created_at, meta FROM messages WHERE conversation_id = ? AND uuid IS NOT NULL AND server_synced_at IS NULL ORDER BY id ASC LIMIT ?',
+    conversationId,
+    limit
+  );
+}
+
+// Stanje sinhronizacije po korisniku (zadnji pregled promjena, ms).
+export async function getLastSyncAt(db: DbQuery, owner: string): Promise<number> {
+  const rows = await db.getAllAsync<{ last_sync_at: number }>('SELECT last_sync_at FROM sync_state WHERE owner_user_id = ?', owner);
+  return Number(rows[0]?.last_sync_at ?? 0);
+}
+
+export async function setLastSyncAt(db: DbQuery, owner: string, at: number): Promise<void> {
+  await db.runAsync(
+    'INSERT INTO sync_state (owner_user_id, last_sync_at) VALUES (?, ?) ON CONFLICT(owner_user_id) DO UPDATE SET last_sync_at = excluded.last_sync_at',
+    owner,
+    at
+  );
+}
+
+// UUID razgovora (ID na serveru), ili null za razgovore iz prije faze 2.
+export async function getConversationUuid(db: DbQuery, id: number): Promise<string | null> {
+  const rows = await db.getAllAsync<{ uuid: string | null }>('SELECT uuid FROM conversations WHERE id = ?', id);
+  return rows[0]?.uuid ?? null;
+}
+
+// UUID zadnje korisničke poruke u razgovoru (za ponovno generisanje odgovora).
+export async function getLastUserMessageUuid(db: DbQuery, conversationId: number): Promise<string | null> {
+  const rows = await db.getAllAsync<{ uuid: string | null }>(
+    "SELECT uuid FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1",
+    conversationId
+  );
+  return rows[0]?.uuid ?? null;
+}
+
+// UUID poruke (za uređivanje poruke korisnika).
+export async function getMessageUuid(db: DbQuery, messageId: number): Promise<string | null> {
+  const rows = await db.getAllAsync<{ uuid: string | null }>('SELECT uuid FROM messages WHERE id = ?', messageId);
+  return rows[0]?.uuid ?? null;
 }
 
 export async function getConversation(db: DbQuery, id: number): Promise<ConversationRow | null> {
@@ -117,16 +265,19 @@ export async function getConversation(db: DbQuery, id: number): Promise<Conversa
 }
 
 // Lista razgovora, prikvačeni prvo, pa po zadnjoj aktivnosti. Pretraga: naslov ILI sadržaj poruka.
-export async function listConversations(db: DbQuery, query = ''): Promise<ListedConversation[]> {
+// Razgovori prijavljenog korisnika. Tuđi (ili stari bez vlasnika) se ne prikazuju.
+export async function listConversations(db: DbQuery, owner: string, query = ''): Promise<ListedConversation[]> {
   const q = query.trim();
   const pattern = likePattern(q);
   const rows = await db.getAllAsync<{ id: number; title: string; pinned: number; updated_at: number }>(
     `SELECT c.id, c.title, c.pinned, c.updated_at
        FROM conversations c
-      WHERE ? = ''
+      WHERE c.owner_user_id = ?
+        AND (? = ''
          OR c.title LIKE ? ESCAPE '\\'
-         OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\')
+         OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\'))
       ORDER BY c.pinned DESC, c.updated_at DESC, c.id DESC`,
+    owner,
     q,
     pattern,
     pattern
@@ -162,14 +313,16 @@ export async function addMessage(
   conversationId: number,
   role: MessageRole,
   content: string,
-  meta: MessageMeta | null = null
+  meta: MessageMeta | null = null,
+  uuid: string | null = null
 ): Promise<number> {
   const res = await db.runAsync(
-    'INSERT INTO messages (conversation_id, role, content, meta) VALUES (?, ?, ?, ?)',
+    'INSERT INTO messages (conversation_id, role, content, meta, uuid) VALUES (?, ?, ?, ?, ?)',
     conversationId,
     role,
     content,
-    meta ? JSON.stringify(meta) : null
+    meta ? JSON.stringify(meta) : null,
+    uuid
   );
   // Vrijeme u milisekundama (JS), da razgovori u istoj sekundi ostanu sortirani.
   await db.runAsync('UPDATE conversations SET updated_at = ? WHERE id = ?', Date.now(), conversationId);

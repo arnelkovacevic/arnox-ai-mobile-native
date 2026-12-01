@@ -19,13 +19,13 @@ describe('pretraga na webu (migracija v9)', () => {
   });
 
   it('podrazumijevani način je isključeno', async () => {
-    const id = await createConversation(db, 'A', 'm');
+    const id = await createConversation(db, 'A', 'm', null, 'u1');
     expect((await getConversation(db, id))?.webMode).toBe('off');
   });
 
   it('čuva način po razgovoru i odbija nepoznate vrijednosti', async () => {
-    const a = await createConversation(db, 'A', 'm');
-    const b = await createConversation(db, 'B', 'm');
+    const a = await createConversation(db, 'A', 'm', null, 'u1');
+    const b = await createConversation(db, 'B', 'm', null, 'u1');
     await setConversationWebMode(db, a, 'always');
     expect((await getConversation(db, a))?.webMode).toBe('always');
     expect((await getConversation(db, b))?.webMode).toBe('off');
@@ -34,7 +34,7 @@ describe('pretraga na webu (migracija v9)', () => {
   });
 
   it('izvori se čuvaju po poruci, numerisani i grupisani', async () => {
-    const conv = await createConversation(db, 'A', 'm');
+    const conv = await createConversation(db, 'A', 'm', null, 'u1');
     const botId = await addMessage(db, conv, 'bot', 'odgovor', null);
     await addSources(db, botId, [
       { n: 1, title: 'Prvi', url: 'https://one.example/a', domain: 'one.example' },
@@ -46,7 +46,7 @@ describe('pretraga na webu (migracija v9)', () => {
   });
 
   it('izvori nestaju sa porukom (kaskadno brisanje)', async () => {
-    const conv = await createConversation(db, 'A', 'm');
+    const conv = await createConversation(db, 'A', 'm', null, 'u1');
     const botId = await addMessage(db, conv, 'bot', 'odgovor', null);
     await addSources(db, botId, [{ n: 1, title: 'X', url: 'https://x.example/', domain: 'x.example' }]);
     await db.runAsync('DELETE FROM messages WHERE id = ?', botId);

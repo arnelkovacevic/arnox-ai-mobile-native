@@ -1,3 +1,4 @@
+import { isUuidV4 } from './history/ids.js';
 // Validacija zahtjeva za /chat i pisanje SSE događaja.
 // Greške validacije ne sadrže vrijednosti poruka (samo naziv polja).
 import type { ServerResponse } from 'node:http';
@@ -20,6 +21,10 @@ export interface ChatBody {
   enabledTools?: string[];
   // Id-jevi priloga razgovora (samo ako je alat search_attachment uključen).
   attachments?: number[];
+  // Upis razgovora na serveru (faza 2). Sva tri su UUID v4; sva tri ili nijedno.
+  conversationId?: string;
+  userMessageId?: string;
+  assistantMessageId?: string;
   // Razmišljanje modela (thinking). Zadano isključeno: inače sadržaj stiže tek nakon dugog razmišljanja.
   think?: boolean;
 }
@@ -27,7 +32,18 @@ export interface ChatBody {
 export type ValidationResult = { ok: true; value: ChatBody } | { ok: false; field: string; reason: string };
 
 const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
-const ALLOWED_TOP_KEYS = new Set(['model', 'messages', 'options', 'think', 'tools', 'enabledTools', 'attachments']);
+const ALLOWED_TOP_KEYS = new Set([
+  'model',
+  'messages',
+  'options',
+  'think',
+  'tools',
+  'enabledTools',
+  'attachments',
+  'conversation_id',
+  'user_message_id',
+  'assistant_message_id',
+]);
 export const MAX_ATTACHMENTS = 20;
 
 export const MAX_ENABLED_TOOLS = 20;
@@ -138,7 +154,26 @@ export function validateChatBody(raw: unknown): ValidationResult {
     attachments = [...new Set(list as number[])];
   }
 
-  return { ok: true, value: { model, messages: cleaned, options, think, tools, enabledTools, attachments } };
+  // Upis na serveru: ako je jedan ID poslan, moraju sva tri, i svi moraju biti UUID v4.
+  const ids = [body.conversation_id, body.user_message_id, body.assistant_message_id];
+  const sent = ids.filter((v) => v !== undefined).length;
+  let conversationId: string | undefined;
+  let userMessageId: string | undefined;
+  let assistantMessageId: string | undefined;
+  if (sent > 0) {
+    if (sent !== 3) return fail('conversation_id', 'Polja conversation_id, user_message_id i assistant_message_id moraju biti poslana zajedno.');
+    if (!isUuidV4(body.conversation_id) || !isUuidV4(body.user_message_id) || !isUuidV4(body.assistant_message_id)) {
+      return fail('conversation_id', 'ID-jevi razgovora i poruka moraju biti UUID v4.');
+    }
+    conversationId = body.conversation_id;
+    userMessageId = body.user_message_id;
+    assistantMessageId = body.assistant_message_id;
+  }
+
+  return {
+    ok: true,
+    value: { model, messages: cleaned, options, think, tools, enabledTools, attachments, conversationId, userMessageId, assistantMessageId },
+  };
 }
 
 // Jedan SSE događaj. Podaci su JSON (jedan red), pa višelinijski tekst nema problema.

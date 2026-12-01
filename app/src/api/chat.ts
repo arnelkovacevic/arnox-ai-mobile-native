@@ -43,6 +43,8 @@ export interface StreamOptions {
   messages: ChatTurn[];
   // Razmišljanje modela (samo ako model to podržava). Podrazumijevano isključeno.
   think?: boolean;
+  // Upis na serveru: ID-jevi razgovora i poruka (UUID). Bez ovoga server ne upisuje.
+  history?: { conversationId: string; userMessageId: string; assistantMessageId: string };
   // Alati (samo ako model to podržava). enabledTools: samo ovi alati se šalju modelu.
   tools?: boolean;
   enabledTools?: string[];
@@ -138,6 +140,13 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         tools: options.tools === true,
         ...(options.enabledTools !== undefined ? { enabledTools: options.enabledTools } : {}),
         ...(options.attachments && options.attachments.length > 0 ? { attachments: options.attachments } : {}),
+        ...(options.history
+          ? {
+              conversation_id: options.history.conversationId,
+              user_message_id: options.history.userMessageId,
+              assistant_message_id: options.history.assistantMessageId,
+            }
+          : {}),
       }),
       signal,
     });

@@ -1,7 +1,7 @@
 // Jedna poruka. Korisnik: zaobljeni mjehur desno (dugi pritisak: uredi, obriši, riavvolgi).
 // Model: markdown lijevo, ispod reda akcija (kopiraj, ponovo generiši, obriši, još) i značka brzine.
-import { memo, useMemo } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import type { Message } from '@/utils/interfaces';
@@ -9,6 +9,8 @@ import { useTheme } from '@/theme/theme';
 import { Markdown } from '@/components/markdown';
 import { ToolCard } from '@/components/tool-card';
 import { ThinkingBlock } from '@/components/thinking-block';
+import { BottomSheet } from '@/components/bottom-sheet';
+import { SourceIcon } from '@/components/source-icon';
 import { badgeSpeed } from '@/chat/metrics';
 import { useI18n } from '@/i18n';
 
@@ -19,14 +21,18 @@ interface Props {
   onCopy?: (message: Message) => void;
   onRegenerate?: (message: Message) => void;
   onDelete?: (message: Message) => void;
-  onMore?: (message: Message) => void;
+  // Dugme za izbornik prima tačku dodira, pa se izbornik otvara uz dugme.
+  onMore?: (message: Message, anchor: { x: number; y: number }) => void;
   onDetails?: (message: Message) => void;
+  // Upozorenje "nije potvrđeno izvorom": otvara objašnjenje uz ikonicu.
+  onUncited?: (anchor: { x: number; y: number }) => void;
 }
 
-function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRegenerate, onDelete, onMore, onDetails }: Props) {
+function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRegenerate, onDelete, onMore, onDetails, onUncited }: Props) {
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   if (message.role === 'user') {
     return (
@@ -41,8 +47,8 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   }
 
   const speed = badgeSpeed(message.meta);
-  // Izvori su u kartici pretrage; ako kartice nema, prikazuju se ispod odgovora.
-  const hasWebCard = message.tools?.some((tool) => tool.name === 'web_search') ?? false;
+  // Izvori se otvaraju dugmetom "Izvori" uz akcije ispod odgovora (modal kao na slici 20).
+  const sources = message.sources ?? [];
   const uncited = message.meta?.webCheck === 'uncited';
   const trimmed = (message.meta?.contextTrimmed ?? 0) > 0;
   const canAct = message.id !== undefined;
@@ -51,34 +57,11 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
     <View style={styles.botRow}>
       {message.reasoning ? <ThinkingBlock text={message.reasoning} live={false} /> : null}
       {message.tools?.map((tool) => (
-        <ToolCard key={tool.callId} tool={tool} sources={tool.name === 'web_search' ? message.sources : undefined} />
+        <ToolCard key={tool.callId} tool={tool} />
       ))}
       <Pressable onPress={() => onDetails?.(message)} disabled={!message.meta}>
         <Markdown text={message.content} />
       </Pressable>
-      {message.sources && message.sources.length > 0 && !hasWebCard ? (
-        <View style={styles.sources}>
-          <Text style={styles.sourcesTitle}>{t('sourcesTitle')}</Text>
-          {message.sources.map((src) => (
-            <Pressable
-              key={`${src.n}-${src.url}`}
-              style={styles.source}
-              onPress={() => void Linking.openURL(src.url)}
-              accessibilityRole="link"
-              accessibilityLabel={src.title}>
-              <Text style={styles.sourceNum}>{src.n}</Text>
-              <View style={styles.sourceText}>
-                <Text style={styles.sourceTitle} numberOfLines={1}>
-                  {src.title}
-                </Text>
-                <Text style={styles.sourceDomain} numberOfLines={1}>
-                  {src.domain}
-                </Text>
-              </View>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
       {trimmed ? <Text style={styles.trimNote}>{t('contextTrimmedNote')}</Text> : null}
       {canAct ? (
         <View style={styles.actions}>
@@ -93,21 +76,61 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
           <Pressable style={styles.action} onPress={() => onDelete?.(message)} hitSlop={6} accessibilityLabel="delete">
             <Ionicons name="trash-outline" size={18} color={colors.textSecondary} />
           </Pressable>
-          <Pressable style={styles.action} onPress={() => onMore?.(message)} hitSlop={6} accessibilityLabel="more">
+          <Pressable
+            style={styles.action}
+            onPress={(e) => onMore?.(message, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })}
+            hitSlop={6}
+            accessibilityLabel="more">
             <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
           </Pressable>
+          {canAct && sources.length > 0 ? (
+            <Pressable style={styles.sourcesPill} onPress={() => setSourcesOpen(true)} accessibilityRole="button" accessibilityLabel={t('sourcesTitle')}>
+              <View style={styles.stack}>
+                {sources.slice(0, 3).map((src, i) => (
+                  <View key={`${src.n}-${src.url}`} style={{ marginLeft: i === 0 ? 0 : -6, zIndex: 3 - i }}>
+                    <SourceIcon domain={src.domain} size={18} ring />
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.sourcesPillText}>{t('sourcesTitle')}</Text>
+            </Pressable>
+          ) : null}
           {speed ? (
             <Pressable style={styles.badge} onPress={() => onDetails?.(message)} accessibilityLabel={speed}>
               <Text style={styles.badgeText}>{speed}</Text>
             </Pressable>
           ) : null}
           {uncited ? (
-            <View style={styles.uncited} accessibilityLabel={t('webUncited')}>
-              <Ionicons name="alert-circle-outline" size={14} color={colors.textSecondary} />
-              <Text style={styles.uncitedText}>{t('webUncited')}</Text>
-            </View>
+            <Pressable
+              style={styles.uncited}
+              onPress={(e) => onUncited?.({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('webUncited')}>
+              <Ionicons name="alert-circle-outline" size={13} color={colors.textSecondary} />
+            </Pressable>
           ) : null}
         </View>
+      ) : null}
+      {canAct && sources.length > 0 ? (
+        <BottomSheet visible={sourcesOpen} title={t('sourcesTitle')} onClose={() => setSourcesOpen(false)}>
+          <ScrollView style={styles.sheetList}>
+            {sources.map((src, i) => (
+              <Pressable
+                key={`${src.n}-${src.url}`}
+                style={[styles.sheetRow, i > 0 && styles.sheetRowBorder]}
+                onPress={() => void Linking.openURL(src.url)}
+                accessibilityRole="link"
+                accessibilityLabel={src.title}>
+                <SourceIcon domain={src.domain} size={28} />
+                <View style={styles.sheetText}>
+                  <Text style={styles.sheetDomain} numberOfLines={1}>{src.domain}</Text>
+                  <Text style={styles.sheetTitle} numberOfLines={2}>{src.title}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </BottomSheet>
       ) : null}
     </View>
   );
@@ -137,12 +160,12 @@ function makeStyles(c: Palette) {
     },
     botRow: {
       paddingHorizontal: 20,
-      marginVertical: 8,
+      marginVertical: 16,
     },
     actions: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 14,
+      gap: 4,
       marginTop: 10,
     },
     trimNote: {
@@ -151,43 +174,49 @@ function makeStyles(c: Palette) {
       fontSize: Type.small,
       fontStyle: 'italic',
     },
-    sources: {
-      marginTop: 12,
-      gap: 6,
-    },
-    sourcesTitle: {
-      color: c.textSecondary,
-      fontSize: Type.small,
-      fontWeight: '600',
-    },
-    source: {
+    stack: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: Radius.card,
-      backgroundColor: c.surfaceHigh,
     },
-    sourceNum: {
-      color: c.accent,
-      fontSize: Type.small,
-      fontWeight: '700',
-      minWidth: 16,
+    sourcesPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginLeft: 8,
+      height: 28,
     },
-    sourceText: {
-      flex: 1,
-    },
-    sourceTitle: {
-      color: c.text,
-      fontSize: Type.small,
-    },
-    sourceDomain: {
+    sourcesPillText: {
       color: c.textSecondary,
-      fontSize: 12,
+      fontSize: 15,
+    },
+    sheetList: {
+      maxHeight: 480,
+    },
+    sheetRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+      paddingVertical: 12,
+    },
+    sheetRowBorder: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.separator,
+    },
+    sheetText: {
+      flex: 1,
+      gap: 3,
+    },
+    sheetDomain: {
+      color: c.textSecondary,
+      fontSize: 14,
+    },
+    sheetTitle: {
+      color: c.text,
+      fontSize: 16,
+      lineHeight: 21,
     },
     action: {
-      width: 28,
+      width: 24,
       height: 28,
       alignItems: 'center',
       justifyContent: 'center',
@@ -208,10 +237,6 @@ function makeStyles(c: Palette) {
       paddingVertical: 4,
       borderRadius: Radius.pill,
       backgroundColor: c.surfaceHigh,
-    },
-    uncitedText: {
-      color: c.textSecondary,
-      fontSize: Type.small,
     },
     badgeText: {
       color: c.text,

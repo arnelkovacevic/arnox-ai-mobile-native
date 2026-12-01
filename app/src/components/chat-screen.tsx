@@ -16,7 +16,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useRouter, useNavigation } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,9 +27,11 @@ import type { AttachmentRow, MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
+import { useAppDrawer } from '@/components/app-drawer';
 import { ToolCard } from '@/components/tool-card';
 import { ThinkingBlock } from '@/components/thinking-block';
 import { MessageDetails } from '@/components/message-details';
+import { MessageMenu, type MessageMenuItem } from '@/components/message-menu';
 import { MessageInput } from '@/components/message-input';
 import { PlusSheet } from '@/components/plus-sheet';
 import { AttachmentStrip } from '@/components/attachment-strip';
@@ -48,7 +50,7 @@ interface Props {
 
 export function ChatScreen({ chatId }: Props) {
   const router = useRouter();
-  const navigation = useNavigation();
+  const drawer = useAppDrawer();
   const toast = useToast();
   const dialog = useDialog();
   const sheet = useActionSheet();
@@ -75,6 +77,10 @@ export function ChatScreen({ chatId }: Props) {
   };
   const [editingId, setEditingId] = useState<number | null>(null);
   const [details, setDetails] = useState<MessageMeta | null>(null);
+  // Izbornik poruke (tri tačkice): zaglavlje, tačka dodira i stavke.
+  // Objašnjenje za odgovor koji nije potvrđen izvorom (ikonica uz akcije).
+  const [uncitedAt, setUncitedAt] = useState<{ x: number; y: number } | null>(null);
+  const [msgMenu, setMsgMenu] = useState<{ header: string | null; anchor: { x: number; y: number }; items: MessageMenuItem[] } | null>(null);
 
   const onChatCreated = useCallback((id: number) => router.replace(`/chat/${id}`), [router]);
   const onNotice = useCallback((message: string, kind: 'info' | 'error') => toast.show(message, kind), [toast]);
@@ -147,8 +153,7 @@ export function ChatScreen({ chatId }: Props) {
   const labels = { user: t('chatUserLabel'), assistant: t('chatAssistantLabel') };
 
   const openMenu = () => {
-    // Ekran je unutar drawera, pa navigacija ima openDrawer().
-    (navigation as unknown as { openDrawer?: () => void }).openDrawer?.();
+    drawer.open();
   };
 
   const copyText = async (text: string) => {
@@ -218,24 +223,41 @@ export function ChatScreen({ chatId }: Props) {
   const onBotDelete = (message: Message) => {
     if (message.id !== undefined) void confirmDeleteMessage(message.id);
   };
-  const onBotMore = (message: Message) => {
-    sheet.show({
-      cancelText: t('cancel'),
-      items: [
-        {
-          label: t('actDetails'),
-          onPress: () => {
-            if (message.meta) setDetails(message.meta);
-          },
-        },
-        { label: t('actExport'), onPress: () => void exportConversation() },
-      ],
-    });
+  // Stavke izbornika. Riprova i pretraga na webu rade na zadnjem odgovoru (njega regeneriše aplikacija).
+  const menuItemsFor = (message: Message, isLast: boolean): MessageMenuItem[] => {
+    const items: MessageMenuItem[] = [];
+    const meta = message.meta;
+    if (meta) items.push({ key: 'details', label: t('actDetails'), icon: 'information-circle-outline', onPress: () => setDetails(meta) });
+    items.push({ key: 'export', label: t('actExport'), icon: 'download-outline', onPress: () => void exportConversation() });
+    if (isLast) {
+      items.push({ key: 'retry', label: t('actRetry'), icon: 'refresh-outline', onPress: () => void chat.regenerate() });
+      items.push({ key: 'web', label: t('actSearchWeb'), icon: 'globe-outline', onPress: () => void chat.regenerate({ web: 'always' }) });
+    }
+    return items;
+  };
+  const onBotMore = (message: Message, anchor: { x: number; y: number }) => {
+    // Zaglavlje: "Danas, 8:30" ili datum i vrijeme. Bez vremena (stare poruke) zaglavlja nema.
+    let header: string | null = null;
+    if (message.createdAt) {
+      const d = new Date(message.createdAt);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const sameDay = d.toDateString() === new Date().toDateString();
+      header = sameDay ? `${t('sectionToday')}, ${hh}:${mm}` : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}., ${hh}:${mm}`;
+    }
+    const close = (fn: () => void) => () => {
+      setMsgMenu(null);
+      fn();
+    };
+    const items = menuItemsFor(message, message.id === lastBotId).map((i) => ({ ...i, onPress: close(i.onPress) }));
+    setMsgMenu({ header, anchor, items });
   };
 
   const onSend = () => {
     const text = draft;
     setDraft('');
+    // Po slanju tastatura se zatvara (odgovor se čita sa ekrana, a ne uz tastaturu).
+    Keyboard.dismiss();
     if (editingId !== null) {
       const id = editingId;
       setEditingId(null);
@@ -354,6 +376,7 @@ export function ChatScreen({ chatId }: Props) {
               onRegenerate={onBotRegenerate}
               onDelete={onBotDelete}
               onMore={onBotMore}
+              onUncited={(anchor) => setUncitedAt(anchor)}
               onDetails={(m) => {
                 if (m.meta) setDetails(m.meta);
               }}
@@ -374,15 +397,17 @@ export function ChatScreen({ chatId }: Props) {
           }}
         />
       )}
-      {showJump && !empty ? (
-        <Pressable style={styles.jump} onPress={jumpToEnd} accessibilityLabel="scroll-down">
-          <BlurView intensity={40} tint={scheme === 'dark' ? 'dark' : 'light'} style={styles.jumpBlur}>
-            <Ionicons name="arrow-down" size={18} color={colors.text} />
-          </BlurView>
-        </Pressable>
-      ) : null}
-
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {/* Dugme za dno: visina 0, pa se "bottom" računa od vrha unosa (iznad polja za poruku). */}
+        <View style={styles.jumpAnchor}>
+          {showJump && !empty ? (
+            <Pressable style={styles.jump} onPress={jumpToEnd} accessibilityLabel="scroll-down">
+              <BlurView intensity={40} tint={scheme === 'dark' ? 'dark' : 'light'} style={styles.jumpBlur}>
+                <Ionicons name="arrow-down" size={18} color={colors.text} />
+              </BlurView>
+            </Pressable>
+          ) : null}
+        </View>
         <AttachmentStrip
           items={attachments}
           attaching={attaching}
@@ -404,6 +429,12 @@ export function ChatScreen({ chatId }: Props) {
       </KeyboardAvoidingView>
 
       {details ? <MessageDetails meta={details} onClose={() => setDetails(null)} /> : null}
+      {uncitedAt ? (
+        <MessageMenu header={t('webUncitedInfo')} anchor={uncitedAt} items={[]} onClose={() => setUncitedAt(null)} />
+      ) : null}
+      {msgMenu ? (
+        <MessageMenu header={msgMenu.header} anchor={msgMenu.anchor} items={msgMenu.items} onClose={() => setMsgMenu(null)} />
+      ) : null}
       <PlusSheet
         visible={plusOpen}
         onClose={() => setPlusOpen(false)}
@@ -436,8 +467,9 @@ export function ChatScreen({ chatId }: Props) {
 function makeStyles(c: Palette) {
   return StyleSheet.create({
     page: {
+      // Bez pozadine: boju daje glavni ekran u bočnom meniju (components/app-drawer.tsx), pa se pri otvorenom meniju vidi siva.
       flex: 1,
-      backgroundColor: c.bg,
+      backgroundColor: 'transparent',
     },
     topBar: {
       flexDirection: 'row',
@@ -522,9 +554,15 @@ function makeStyles(c: Palette) {
     list: {
       flex: 1,
     },
+    jumpAnchor: {
+      height: 0,
+      zIndex: 5,
+    },
     jump: {
+      // Sredina ekrana: lijeva ivica na pola širine, pa se vrati za pola širine dugmeta (40 px).
       position: 'absolute',
-      right: 16,
+      left: '50%',
+      marginLeft: -20,
       bottom: 12,
       borderRadius: 20,
       overflow: 'hidden',

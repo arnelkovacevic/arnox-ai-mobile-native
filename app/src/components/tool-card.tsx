@@ -6,19 +6,26 @@ import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import type { ToolView } from '@/utils/interfaces';
-import type { SourceRow } from '@/db/conversations';
 import { useTheme } from '@/theme/theme';
 
-export function ToolCard({ tool, sources }: { tool: ToolView; sources?: SourceRow[] }) {
+export function ToolCard({ tool }: { tool: ToolView }) {
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [open, setOpen] = useState(false);
   const isError = tool.status === 'error';
   const running = tool.status === 'running';
-  // Pretraga na webu: broj izvora i lista su uvijek vidljivi (ne skrivaju se iza sklapanja).
-  const isWeb = tool.name === 'web_search';
-  const showSources = isWeb && sources !== undefined && sources.length > 0;
+  // Pretraga na webu: dok traje, vidi se samo red sa spinnerom. Kad završi, skriva se.
+  // Izvori se prikazuju dole ispod odgovora (dugme Izvori), ne ovdje.
+  if (tool.name === 'web_search') {
+    if (!running) return null;
+    return (
+      <View style={styles.webRow}>
+        <ActivityIndicator size="small" color={colors.textSecondary} />
+        <Text style={styles.meta}>{t('webSearching')}</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.card, isError && styles.cardError]}>
@@ -34,29 +41,11 @@ export function ToolCard({ tool, sources }: { tool: ToolView; sources?: SourceRo
           </View>
         ) : (
           <Text style={styles.meta}>
-            {showSources ? t('webCount', { count: String(sources.length) }) : tool.durationMs !== null ? `${tool.durationMs} ms` : ''}
+            {tool.durationMs !== null ? `${tool.durationMs} ms` : ''}
           </Text>
         )}
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
       </Pressable>
-
-      {showSources ? (
-        <View style={styles.sourceList}>
-          {sources.map((src) => (
-            <View key={`${src.n}-${src.url}`} style={styles.sourceRow}>
-              <Text style={styles.sourceNum}>{src.n}</Text>
-              <View style={styles.sourceText}>
-                <Text style={styles.sourceTitle} numberOfLines={1}>
-                  {src.title}
-                </Text>
-                <Text style={styles.meta} numberOfLines={1}>
-                  {src.domain}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      ) : null}
 
       {open ? (
         <View style={styles.body}>
@@ -132,28 +121,12 @@ function makeStyles(c: Palette) {
       fontSize: Type.small,
       marginTop: 4,
     },
-    sourceList: {
-      paddingHorizontal: 12,
-      paddingBottom: 10,
-      gap: 6,
-    },
-    sourceRow: {
+    webRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
-    },
-    sourceNum: {
-      color: c.accent,
-      fontSize: Type.small,
-      fontWeight: '700',
-      minWidth: 16,
-    },
-    sourceText: {
-      flex: 1,
-    },
-    sourceTitle: {
-      color: c.text,
-      fontSize: Type.small,
+      gap: 8,
+      paddingVertical: 6,
+      marginBottom: 8,
     },
     code: {
       fontFamily: 'Menlo',

@@ -169,6 +169,53 @@ CREATE TABLE attachments (
 CREATE INDEX idx_attachments_conversation ON attachments (conversation_id);
 `,
   },
+  {
+    // Faza 2: UUID po razgovoru i poruci (isti ID na serveru), i red za čekanje neuspjelih sinhronizacija.
+    version: 11,
+    sql: `
+ALTER TABLE conversations ADD COLUMN uuid TEXT;
+ALTER TABLE messages ADD COLUMN uuid TEXT;
+CREATE UNIQUE INDEX idx_conversations_uuid ON conversations (uuid) WHERE uuid IS NOT NULL;
+CREATE UNIQUE INDEX idx_messages_uuid ON messages (uuid) WHERE uuid IS NOT NULL;
+CREATE TABLE sync_pending (
+  id INTEGER PRIMARY KEY NOT NULL,
+  conversation_uuid TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('update', 'delete')),
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+`,
+  },
+  {
+    // Faza 3: vlasnik lokalnih razgovora (korisnik sa servera), stanje sinhronizacije po korisniku,
+    // i red za čekanje sa operacijama, pokušajima i payload-om.
+    version: 12,
+    sql: `
+ALTER TABLE conversations ADD COLUMN owner_user_id TEXT;
+ALTER TABLE conversations ADD COLUMN server_synced_at INTEGER;
+ALTER TABLE messages ADD COLUMN server_synced_at INTEGER;
+CREATE INDEX idx_conversations_owner ON conversations (owner_user_id);
+CREATE TABLE sync_state (
+  owner_user_id TEXT PRIMARY KEY NOT NULL,
+  last_sync_at INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE sync_pending RENAME TO sync_pending_v11;
+CREATE TABLE sync_pending (
+  id INTEGER PRIMARY KEY NOT NULL,
+  conversation_uuid TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('put_conversation', 'delete_conversation', 'upsert_messages', 'edit_message')),
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+INSERT INTO sync_pending (conversation_uuid, op, payload_json, created_at)
+  SELECT conversation_uuid,
+    CASE op WHEN 'update' THEN 'put_conversation' ELSE 'delete_conversation' END,
+    '{}', created_at
+  FROM sync_pending_v11;
+DROP TABLE sync_pending_v11;
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

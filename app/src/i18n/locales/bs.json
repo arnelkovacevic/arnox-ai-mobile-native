@@ -147,6 +147,11 @@
   ],
   "actCopy": "Kopiraj",
   "actRefresh": "Ponovo generiši",
+  "actRetry": "Riprovi",
+  "generalBubble": "Boja poruka",
+  "bubbleDefault": "Siva (zadano)",
+  "bubbleReset": "Vrati na zadano",
+  "actSearchWeb": "Traži na webu",
   "actDelete": "Obriši",
   "actMore": "Još",
   "actDetails": "Detalji",
@@ -250,7 +255,8 @@
   "webConfirmUrl": "Adresa: {url}",
   "sourcesTitle": "Izvori",
   "webUncited": "Nije potvrđeno izvorom",
-  "webCount": "Izvori: {count}",
+  "webUncitedInfo": "Ovaj odgovor nije potvrđen izvorima iz pretrage: model nije naveo izvor za sve tvrdnje, pa provjeri podatke.",
+  "webSearching": "Web pretraga…",
   "contextIndicator": "Kontekst: {used} / {budget}",
   "contextTrimmedNote": "Stariji dio razgovora nije u kontekstu modela.",
   "toolAttach": "Pretraga priloga",
@@ -310,5 +316,7 @@
   "loginWithPhone": "Nastavi s telefonskim brojem",
   "loginComingSoon": "U pripremi",
   "back": "Nazad",
-  "close": "Zatvori"
+  "close": "Zatvori",
+  "syncLater": "Nije sačuvano na serveru. Pokušaćemo kasnije.",
+  "sidebarBrand": "ArnoxAI"
 }

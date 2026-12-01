@@ -6,6 +6,8 @@ export interface Message {
   id?: number;
   role: MessageRole;
   content: string;
+  // Vrijeme nastanka (ms), iz baze; prikazuje se u izborniku poruke.
+  createdAt?: number;
   // Metrike odgovora (samo za poruke modela).
   meta?: import('@/db/conversations').MessageMeta | null;
   // Pozivi alata vezani za poruku modela.

@@ -1,7 +1,7 @@
 // Ekran "Generale" (kao u screenshotu): početni ekran, izgled i boja, nadimak, jezik,
 // automatska ispravka i haptički odgovor. Izbori se odmah čuvaju.
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View, Pressable as RNPressable } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, Pressable as RNPressable, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LANGUAGES, useI18n, type Language, type TKey } from '@/i18n';
@@ -9,6 +9,7 @@ import { useActionSheet } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
 import { getFlag, getNickname, setFlag, setNickname, type AppearanceMode } from '@/storage/settings';
 import { ACCENT_IDS, ACCENTS, type AccentId } from '@/theme/accents';
+import { bubbleGrid } from '@/theme/bubbles';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -32,14 +33,18 @@ export default function GeneralSettings() {
   const { top, bottom } = useSafeAreaInsets();
   const styles = useSettingsStyles();
   const { t, lang, setLanguage } = useI18n();
-  const { mode, setMode, accent, setAccent, colors, scheme } = useTheme();
+  const { mode, setMode, accent, setAccent, colors, scheme, bubble, setBubble } = useTheme();
   const sheet = useActionSheet();
+  const { width: screenWidth } = useWindowDimensions();
+  // Ćelija palete: 10 kolona u širini izbornika.
+  const cell = Math.floor((screenWidth - 64) / 10) - 2;
 
   const [nickname, setNicknameState] = useState(getNickname());
   const [autocorrect, setAutocorrect] = useState(getFlag('autocorrect', true));
   const [haptics, setHaptics] = useState(getFlag('haptics', true));
   const [sticky, setSticky] = useState(getFlag('toastSticky', false));
   const [accentOpen, setAccentOpen] = useState(false);
+  const [bubbleOpen, setBubbleOpen] = useState(false);
   const accentNames: Record<AccentId, TKey> = {
     blue: 'accentBlue',
     purple: 'accentPurple',
@@ -75,6 +80,12 @@ export default function GeneralSettings() {
             label={t('generalAccent')}
             dot={colors.accent}
             name={t(accentNames[accent])}
+          />
+          <AccentRow
+            onPress={() => setBubbleOpen(true)}
+            label={t('generalBubble')}
+            dot={colors.bubble}
+            name={bubble ?? t('bubbleDefault')}
           />
         </Section>
 
@@ -147,7 +158,44 @@ export default function GeneralSettings() {
           );
         })}
       </BottomSheet>
+
+      <BottomSheet visible={bubbleOpen} title={t('generalBubble')} onClose={() => setBubbleOpen(false)}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 12, justifyContent: 'center' }}>
+          {bubbleGrid().map((hex) => (
+            <BubbleSwatch key={hex} size={cell} selected={bubble === hex} color={hex} onPress={() => pickBubble(hex)} />
+          ))}
+        </View>
+        <Pressable style={{ paddingVertical: 14, alignItems: 'center' }} onPress={() => pickBubble(null)}>
+          <Text style={{ color: colors.accent, fontSize: 17 }}>{t('bubbleReset')}</Text>
+        </Pressable>
+      </BottomSheet>
     </View>
+  );
+
+  function pickBubble(hex: string | null) {
+    setBubble(hex);
+    setBubbleOpen(false);
+  }
+}
+
+// Krug u boji poruke; izabrani ima prsten u boji naglaska.
+function BubbleSwatch({ color, selected, size, onPress }: { color: string; selected: boolean; size: number; onPress: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        padding: 2,
+        borderWidth: 2,
+        borderColor: selected ? colors.accent : 'transparent',
+      }}>
+      <View style={{ flex: 1, borderRadius: size / 2, backgroundColor: color, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }} />
+    </Pressable>
   );
 }
 

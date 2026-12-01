@@ -21,8 +21,8 @@ describe('M5 repo', () => {
   });
 
   it('model i sistemski prompt se čuvaju po razgovoru', async () => {
-    const a = await createConversation(db, 'A', 'qwen3.5:4b');
-    const b = await createConversation(db, 'B', 'qwen3.5:4b');
+    const a = await createConversation(db, 'A', 'qwen3.5:4b', null, 'u1');
+    const b = await createConversation(db, 'B', 'qwen3.5:4b', null, 'u1');
     await setConversationModel(db, a, 'qwen2.5-coder:3b');
     await setSystemPrompt(db, a, '  Odgovaraj kratko.  ');
     const ca = await getConversation(db, a);
@@ -34,7 +34,7 @@ describe('M5 repo', () => {
   });
 
   it('prazan model se ignoriše; prompt se ograničava na 2000 znakova', async () => {
-    const id = await createConversation(db, 'A', 'm1');
+    const id = await createConversation(db, 'A', 'm1', null, 'u1');
     await setConversationModel(db, id, '   ');
     await setSystemPrompt(db, id, 'x'.repeat(2500));
     const c = await getConversation(db, id);
@@ -43,7 +43,7 @@ describe('M5 repo', () => {
   });
 
   it('uređivanje: izmijenjena poruka i brisanje svega poslije nje', async () => {
-    const id = await createConversation(db, 'A', 'm');
+    const id = await createConversation(db, 'A', 'm', null, 'u1');
     const u1 = await addMessage(db, id, 'user', 'prvo pitanje');
     await addMessage(db, id, 'bot', 'prvi odgovor');
     const u2 = await addMessage(db, id, 'user', 'drugo pitanje');
@@ -58,7 +58,7 @@ describe('M5 repo', () => {
   });
 
   it('regeneracija: brisanje samo zadnjeg odgovora ostavlja ranije poruke', async () => {
-    const id = await createConversation(db, 'A', 'm');
+    const id = await createConversation(db, 'A', 'm', null, 'u1');
     const u = await addMessage(db, id, 'user', 'pitanje');
     const b = await addMessage(db, id, 'bot', 'odgovor');
     await deleteMessagesAfter(db, id, u);
@@ -68,8 +68,8 @@ describe('M5 repo', () => {
   });
 
   it('razmišljanje se pamti po razgovoru (podrazumijevano isključeno)', async () => {
-    const a = await createConversation(db, 'A', 'qwen3.5:4b');
-    const b = await createConversation(db, 'B', 'qwen3.5:4b');
+    const a = await createConversation(db, 'A', 'qwen3.5:4b', null, 'u1');
+    const b = await createConversation(db, 'B', 'qwen3.5:4b', null, 'u1');
     await setConversationThinking(db, a, true);
     expect((await getConversation(db, a))?.thinking).toBe(true);
     expect((await getConversation(db, b))?.thinking).toBe(false);

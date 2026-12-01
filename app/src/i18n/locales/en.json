@@ -147,6 +147,11 @@
   ],
   "actCopy": "Copy",
   "actRefresh": "Regenerate",
+  "actRetry": "Retry",
+  "generalBubble": "Message colour",
+  "bubbleDefault": "Grey (default)",
+  "bubbleReset": "Reset to default",
+  "actSearchWeb": "Search the web",
   "actDelete": "Delete",
   "actMore": "More",
   "actDetails": "Details",
@@ -250,7 +255,8 @@
   "webConfirmUrl": "Address: {url}",
   "sourcesTitle": "Sources",
   "webUncited": "Not confirmed by a source",
-  "webCount": "Sources: {count}",
+  "webUncitedInfo": "This answer is not confirmed by the search sources: the model did not cite a source for every claim, so please check the facts.",
+  "webSearching": "Web search…",
   "contextIndicator": "Context: {used} / {budget}",
   "contextTrimmedNote": "An older part of the conversation is not in the model's context.",
   "toolAttach": "Attachment search",
@@ -310,5 +316,7 @@
   "loginWithPhone": "Continue with phone number",
   "loginComingSoon": "Coming soon",
   "back": "Back",
-  "close": "Close"
+  "close": "Close",
+  "syncLater": "Not saved on the server. We will try again later.",
+  "sidebarBrand": "ArnoxAI"
 }

@@ -147,6 +147,11 @@
   ],
   "actCopy": "Copia",
   "actRefresh": "Rigenera",
+  "actRetry": "Riprova",
+  "generalBubble": "Colore messaggi",
+  "bubbleDefault": "Grigio (predefinito)",
+  "bubbleReset": "Ripristina predefinito",
+  "actSearchWeb": "Cerca sul web",
   "actDelete": "Elimina",
   "actMore": "Altro",
   "actDetails": "Dettagli",
@@ -250,7 +255,8 @@
   "webConfirmUrl": "Indirizzo: {url}",
   "sourcesTitle": "Fonti",
   "webUncited": "Non confermato da una fonte",
-  "webCount": "Fonti: {count}",
+  "webUncitedInfo": "Questa risposta non è confermata dalle fonti della ricerca: il modello non ha citato una fonte per ogni affermazione, quindi verifica i dati.",
+  "webSearching": "Ricerca web…",
   "contextIndicator": "Contesto: {used} / {budget}",
   "contextTrimmedNote": "La parte più vecchia della conversazione non è nel contesto del modello.",
   "toolAttach": "Ricerca negli allegati",
@@ -310,5 +316,7 @@
   "loginWithPhone": "Continua con il numero di telefono",
   "loginComingSoon": "In preparazione",
   "back": "Indietro",
-  "close": "Chiudi"
+  "close": "Chiudi",
+  "syncLater": "Non salvato sul server. Riproveremo più tardi.",
+  "sidebarBrand": "ArnoxAI"
 }

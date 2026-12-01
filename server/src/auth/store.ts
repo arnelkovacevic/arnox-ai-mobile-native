@@ -36,6 +36,58 @@ CREATE INDEX idx_login_attempts_email ON login_attempts (email, attempted_at);
 CREATE INDEX idx_login_attempts_ip ON login_attempts (ip, attempted_at);
 `,
   },
+  {
+    // Faza 2: razgovori i poruke na serveru (vezani za korisnika). ID-jevi dolaze iz aplikacije (UUID v4).
+    version: 2,
+    sql: `
+CREATE TABLE conversations (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  title TEXT,
+  model TEXT,
+  system_prompt TEXT,
+  enabled_tools_json TEXT,
+  web_mode TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_conversations_user ON conversations (user_id, updated_at);
+CREATE TABLE messages (
+  id TEXT PRIMARY KEY NOT NULL,
+  conversation_id TEXT NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+  content TEXT NOT NULL,
+  thinking TEXT,
+  status TEXT NOT NULL DEFAULT 'complete' CHECK (status IN ('complete', 'stopped', 'error')),
+  model TEXT,
+  meta_json TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_messages_conversation ON messages (conversation_id, created_at);
+`,
+  },
+  {
+    // Faza 3: tombstone za obrisane razgovore, da telefoni saznaju za brisanje.
+    version: 3,
+    sql: `
+CREATE TABLE deleted_conversations (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  deleted_at INTEGER NOT NULL
+);
+CREATE INDEX idx_deleted_conversations_user ON deleted_conversations (user_id, deleted_at);
+`,
+  },
+  {
+    // Ispravka gubitka odgovora: vrijeme posljednje izmjene poruke (updated_at iz operacije uređivanja).
+    // Stara operacija ne može da prepiše noviju izmjenu.
+    version: 4,
+    sql: `
+ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+`,
+  },
 ];
 
 export interface UserRow {
@@ -139,6 +191,11 @@ export class AccountStore {
   countAttemptsByIp(ip: string, sinceMs: number): number {
     const row = this.db.prepare('SELECT COUNT(*) AS c FROM login_attempts WHERE ip = ? AND attempted_at >= ?').get(ip, sinceMs) as { c: number };
     return Number(row.c);
+  }
+
+  // Zajednička baza (računi, sesije, razgovori). Koristi je HistoryStore; ne zatvara se odvojeno.
+  database(): DatabaseSync {
+    return this.db;
   }
 
   close(): void {

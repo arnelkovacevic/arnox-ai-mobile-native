@@ -19,15 +19,15 @@ describe('M7 repo i migracija', () => {
   });
 
   it('alati su podrazumijevano isključeni, pa se uključuju po razgovoru', async () => {
-    const a = await createConversation(db, 'A', 'qwen3.5:4b');
-    const b = await createConversation(db, 'B', 'qwen3.5:4b');
+    const a = await createConversation(db, 'A', 'qwen3.5:4b', null, 'u1');
+    const b = await createConversation(db, 'B', 'qwen3.5:4b', null, 'u1');
     await setToolsEnabled(db, a, true);
     expect((await getConversation(db, a))?.toolsEnabled).toBe(true);
     expect((await getConversation(db, b))?.toolsEnabled).toBe(false);
   });
 
   it('pozivi alata se vežu za poruku i vraćaju po razgovoru', async () => {
-    const conv = await createConversation(db, 'A', 'qwen3.5:4b');
+    const conv = await createConversation(db, 'A', 'qwen3.5:4b', null, 'u1');
     await addMessage(db, conv, 'user', 'Koliko je 17 * 23?');
     const bot = await addMessage(db, conv, 'bot', 'Rezultat je 391.');
     await addToolEvents(db, bot, [
@@ -42,7 +42,7 @@ describe('M7 repo i migracija', () => {
   });
 
   it('brisanje razgovora briše i pozive alata (kaskada)', async () => {
-    const conv = await createConversation(db, 'A', 'm');
+    const conv = await createConversation(db, 'A', 'm', null, 'u1');
     const bot = await addMessage(db, conv, 'bot', 'x');
     await addToolEvents(db, bot, [{ callId: 'c', name: 'now', args: '{}', resultSummary: null, error: null, durationMs: 1, status: 'ok' }]);
     await deleteConversation(db, conv);

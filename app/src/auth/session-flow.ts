@@ -11,7 +11,7 @@ export async function signIn(email: string, password: string): Promise<Account> 
   if (!url) throw new AuthApiError('bad-url');
   const ok = await apiLogin(url, email.trim().toLowerCase(), password);
   await saveToken(ok.token);
-  const account: Account = { email: ok.user.email, isAdmin: ok.user.isAdmin };
+  const account: Account = { id: ok.user.id, email: ok.user.email, isAdmin: ok.user.isAdmin };
   await saveAccount(account);
   return account;
 }
@@ -26,7 +26,7 @@ export async function restoreSession(): Promise<Account | null> {
     await clearLocal();
     return null;
   }
-  const account: Account = { email: user.email, isAdmin: user.isAdmin };
+  const account: Account = { id: user.id, email: user.email, isAdmin: user.isAdmin };
   await saveAccount(account);
   return account;
 }

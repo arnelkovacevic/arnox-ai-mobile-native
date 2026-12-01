@@ -20,9 +20,13 @@ import {
   listSourcesByConversation,
   setConversationWebMode,
   setConversationModel,
+  setAutoTitle,
   addAttachment,
   deleteAttachmentRow,
   listAttachments,
+  getConversationUuid,
+  getLastUserMessageUuid,
+  getMessageUuid,
   type AttachmentRow,
   type WebMode,
   type MessageMeta,
@@ -43,6 +47,14 @@ import { buildRequestInfo, editTarget, regenerateTarget, type PlainMessage } fro
 import { CONTEXT_BUDGET_TOKENS, keptHistoryTokens } from './context';
 import { hapticDone, hapticStop } from '@/platform/feedback';
 import { attachmentsSentToModel, buildToolRequest, defaultMasterOn, webNote } from './tools-state';
+import { newUuid } from '@/sync/uuid';
+import { syncConversationUpdate } from './sync';
+import { notifyConversationsChanged } from './conversationsStore';
+import { autoTitleFrom } from './auto-title';
+import { enqueueSync } from '@/db/sync-pending';
+import { markMessagesSynced } from '@/db/conversations';
+import { loadAccount } from '@/storage/account';
+import { syncBeforeStream } from '@/sync/engine';
 import { attachErrorKey } from './attachments-state';
 import { AttachmentApiError, deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
 
@@ -184,8 +196,21 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   };
 
   // Zajednički tok: šalje zahtjev i čuva odgovor (u bazi i u listi). Vraća se kad je sve završeno.
+  // Obavještenje kad izmjena nije stigla na server (stavka ide u red za čekanje).
+  const syncLater = useCallback(() => onNotice(t('syncLater'), 'info'), [onNotice, t]);
+
   const runStream = useCallback(
-    async (convId: number, requestMessages: ChatTurn[], isNewChat: boolean, clientDropped: number) => {
+    async (
+      convId: number,
+      requestMessages: ChatTurn[],
+      isNewChat: boolean,
+      clientDropped: number,
+      ids: { conversationId: string | null; userMessageId: string | null },
+      // Ručno traženje na webu (dugme "Traži na webu"): uključuje alate i pretragu samo za ovaj odgovor.
+      opts?: { web?: WebMode }
+    ) => {
+      // UUID odgovora (isti ID se šalje serveru i upisuje lokalno). Bez razgovora na serveru, nema ID-jeva.
+      const assistantUuid = ids.conversationId && ids.userMessageId ? newUuid() : null;
       // Broj izbačenih starijih poruka (klijent + server), prijavljuje se ispod odgovora.
       let contextTrimmed = clientDropped;
       const serverUrl = getServerUrl();
@@ -223,7 +248,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       let outcome: 'done' | 'aborted' | 'error' = 'done';
       let doneMeta: DoneMeta | undefined;
       try {
-        const note = webNote(toolsRef.current, supportsToolsRef.current, webRef.current);
+        const webNow = opts?.web ?? webRef.current;
+        const masterNow = opts?.web !== undefined ? true : toolsRef.current;
+        const note = webNote(masterNow, supportsToolsRef.current, webNow);
         const result = await streamChat({
           serverUrl,
           token,
@@ -231,8 +258,12 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
           // Pretraga "uvijek" dodaje kratku uputu modelu (samo kad je pretraga aktivna).
           messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
           think: thinkingRef.current && supportsRef.current,
+          history:
+            ids.conversationId && ids.userMessageId && assistantUuid
+              ? { conversationId: ids.conversationId, userMessageId: ids.userMessageId, assistantMessageId: assistantUuid }
+              : undefined,
           // Alati: glavni prekidač + lista uključenih alata (pretraga se šalje samo ako nije isključena).
-          ...buildToolRequest(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, webRef.current, attachIds.length > 0),
+          ...buildToolRequest(masterNow, supportsToolsRef.current, toolsOffRef.current, webNow, attachIds.length > 0),
           attachments: attachIds,
           onThinking: (piece) => {
             thinkAcc += piece;
@@ -303,7 +334,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
               webCheck: doneMeta?.web_check ?? null,
               contextTrimmed,
             };
-            const botId = await addMessage(db, convId, 'bot', partial, meta);
+            const botId = await addMessage(db, convId, 'bot', partial, meta, assistantUuid);
+            notifyConversationsChanged();
+            // Poruke su stigle na server kroz /chat (ako nije bilo greške); kod greške ide u red za čekanje.
+            if (ids.conversationId && ids.userMessageId && assistantUuid) {
+              if (outcome === 'error') await enqueueSync(db, ids.conversationId, 'upsert_messages').catch(() => undefined);
+              else await markMessagesSynced(db, [ids.userMessageId, assistantUuid], Date.now()).catch(() => undefined);
+            }
             if (sources.length > 0) await addSources(db, botId, sources);
             if (collected.length > 0) {
               await addToolEvents(
@@ -354,18 +391,33 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       let id = chatIdRef.current;
       const isNewChat = id === null;
       let userId: number;
+      // UUID razgovora i korisničke poruke: isti ID-jevi idu i na server.
+      const userUuid = newUuid();
+      let convUuid: string | null = null;
       try {
         if (id === null) {
           modelRef.current = getModel();
-          id = await createConversation(db, text, modelRef.current);
+          convUuid = newUuid();
+          const acc = await loadAccount().catch(() => null);
+          id = await createConversation(db, text, modelRef.current, convUuid, acc ? String(acc.id) : null);
+          notifyConversationsChanged();
           setTitle(makeTitle(text));
+          // Automatski naslov iz prve poruke: lokalno odmah, pa red čekanja za server.
+          const auto = autoTitleFrom(text);
+          if (auto) {
+            await setAutoTitle(db, id, auto).catch(() => undefined);
+            setTitle(auto);
+            notifyConversationsChanged();
+            await syncConversationUpdate(db, id, { title: auto }, syncLater).catch(() => undefined);
+          }
           if (systemRef.current) await setSystemPrompt(db, id, systemRef.current);
           await setToolsEnabled(db, id, toolsRef.current).catch(() => undefined);
           await setToolsOff(db, id, toolsOffRef.current).catch(() => undefined);
           await setConversationWebMode(db, id, webRef.current).catch(() => undefined);
           setModelState(modelRef.current);
         }
-        userId = await addMessage(db, id, 'user', text);
+        if (convUuid === null) convUuid = await getConversationUuid(db, id);
+        userId = await addMessage(db, id, 'user', text, null, userUuid);
       } catch {
         onNotice(t('errorGeneric'), 'error');
         return;
@@ -375,13 +427,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       const next = [...messagesRef.current, userMessage];
       setMessages(next);
       const req = buildRequestInfo(systemRef.current, next as PlainMessage[]);
-      await runStream(id, req.messages, isNewChat, req.dropped);
+      await runStream(id, req.messages, isNewChat, req.dropped, { conversationId: convUuid, userMessageId: userUuid });
     },
-    [db, onNotice, runStream, t]
+    [db, onNotice, runStream, t, syncLater]
   );
 
   // Regeneracija: briše zadnji odgovor i traži novi na istu korisničku poruku.
-  const regenerate = useCallback(async () => {
+  const regenerate = useCallback(async (opts?: { web?: WebMode }) => {
     const id = chatIdRef.current;
     if (id === null || phaseRef.current !== 'idle') return;
     const list = messagesRef.current as PlainMessage[];
@@ -396,9 +448,19 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     }
     const kept = messagesRef.current.slice(0, index + 1);
     setMessages(kept);
+    // Server mora prvo odsjeći stare odgovore (prije novog), inače bi se novi odmah obrisao.
+    const convUuid0 = await getConversationUuid(db, id);
+    const userUuid0 = await getLastUserMessageUuid(db, id);
+    if (convUuid0 && userUuid0) {
+      const lastUser = [...kept].reverse().find((m) => m.role === 'user');
+      await enqueueSync(db, convUuid0, 'edit_message', { messageUuid: userUuid0, content: lastUser?.content ?? '', truncate_after: true, updated_at: Date.now() }).catch(() => undefined);
+      if (!(await syncBeforeStream(db, convUuid0, syncLater).catch(() => false))) return;
+    }
     const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
-    await runStream(id, req.messages, false, req.dropped);
-  }, [db, onNotice, runStream, t]);
+    const convUuid = await getConversationUuid(db, id);
+    const userUuid = await getLastUserMessageUuid(db, id);
+    await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, opts);
+  }, [db, onNotice, runStream, t, syncLater]);
 
   // Uređivanje: korisnička poruka se mijenja, sve poslije nje se briše, i odgovor se traži ponovo.
   const edit = useCallback(
@@ -417,10 +479,18 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       }
       const kept = messagesRef.current.slice(0, index).concat({ ...messagesRef.current[index], content: text });
       setMessages(kept);
+      const convUuid1 = await getConversationUuid(db, id);
+      const userUuid1 = await getMessageUuid(db, messageId);
+      if (convUuid1 && userUuid1) {
+        await enqueueSync(db, convUuid1, 'edit_message', { messageUuid: userUuid1, content: text, truncate_after: true, updated_at: Date.now() }).catch(() => undefined);
+        if (!(await syncBeforeStream(db, convUuid1, syncLater).catch(() => false))) return;
+      }
       const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
-      await runStream(id, req.messages, false, req.dropped);
+      const convUuid = await getConversationUuid(db, id);
+      const userUuid = await getMessageUuid(db, messageId);
+      await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid });
     },
-    [db, onNotice, runStream, t]
+    [db, onNotice, runStream, t, syncLater]
   );
 
   // Model po razgovoru. Za novi razgovor važi kad se kreira.
@@ -430,9 +500,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       setModelState(name);
       void refreshCaps(name);
       const id = chatIdRef.current;
-      if (id !== null) await setConversationModel(db, id, name).catch(() => undefined);
+      if (id !== null) {
+        await setConversationModel(db, id, name).catch(() => undefined);
+        notifyConversationsChanged();
+        await syncConversationUpdate(db, id, { model: name }, syncLater).catch(() => undefined);
+      }
     },
-    [db, refreshCaps]
+    [db, refreshCaps, syncLater]
   );
 
   // Alati uključeni/isključeni za ovaj razgovor (samo ako model podržava).
@@ -586,9 +660,11 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       const id = chatIdRef.current;
       if (id === null) return;
       await renameConversation(db, id, name);
+      notifyConversationsChanged();
       setTitle(name.trim());
+      await syncConversationUpdate(db, id, { title: name.trim() }, syncLater).catch(() => undefined);
     },
-    [db]
+    [db, syncLater]
   );
 
   return {

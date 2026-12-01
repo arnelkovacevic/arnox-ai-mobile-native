@@ -4,6 +4,7 @@
 //
 // Čitanje je sinhrono iz memorijskog keša koji se učita pri otvaranju baze (loadSettings).
 // Upis ažurira keš odmah i perzistira u bazu u pozadini (flushSettings čeka upise).
+import { normalizeHex } from '@/theme/bubbles';
 import { normalizeServerUrl } from './backend';
 
 const KEY_SERVER_URL = 'server.url';
@@ -160,6 +161,23 @@ export function setProfilePhoto(path: string | null): void {
   }
   cache.set('profile.photo', path);
   persist('profile.photo', path);
+}
+
+// Izbor boje poruka korisnika: null = zadana siva, 'accent' = prati naglasak, inače #RRGGBB.
+export function getBubble(): string | null {
+  const raw = cache.get('appearance.bubble');
+  if (raw === 'accent') return 'accent';
+  return normalizeHex(raw ?? '');
+}
+
+export function setBubble(choice: string | null): void {
+  if (!choice) {
+    cache.delete('appearance.bubble');
+    persist('appearance.bubble', null);
+    return;
+  }
+  cache.set('appearance.bubble', choice);
+  persist('appearance.bubble', choice);
 }
 
 // Boja naglaska (jedan od pet izbora iz src/theme/accents.ts).

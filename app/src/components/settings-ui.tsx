@@ -276,9 +276,9 @@ function makeStyles(c: Palette) {
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 16,
-      minHeight: Layout.rowHeight,
-      paddingVertical: 8,
-      gap: 10,
+      minHeight: 58,
+      paddingVertical: 11,
+      gap: 12,
     },
     rowIcon: {
       width: 26,
@@ -287,16 +287,16 @@ function makeStyles(c: Palette) {
       flex: 1,
     },
     rowLabel: {
-      fontSize: Type.body,
+      fontSize: 18,
       color: c.text,
     },
     rowSubtitle: {
-      fontSize: Type.small,
+      fontSize: 14,
       color: c.textSecondary,
       marginTop: 2,
     },
     rowValue: {
-      fontSize: Type.body,
+      fontSize: 17,
       color: c.textSecondary,
       maxWidth: '45%',
     },

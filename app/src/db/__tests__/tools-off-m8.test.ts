@@ -11,13 +11,13 @@ describe('isključeni alati po razgovoru (migracija v8)', () => {
   });
 
   it('podrazumijevano su svi alati uključeni (prazna lista isključenih)', async () => {
-    const id = await createConversation(db, 'A', 'm');
+    const id = await createConversation(db, 'A', 'm', null, 'u1');
     expect((await getConversation(db, id))?.toolsOff).toEqual([]);
   });
 
   it('čuva isključene alate po razgovoru i čisti duplikate i nevažeća imena', async () => {
-    const a = await createConversation(db, 'A', 'm');
-    const b = await createConversation(db, 'B', 'm');
+    const a = await createConversation(db, 'A', 'm', null, 'u1');
+    const b = await createConversation(db, 'B', 'm', null, 'u1');
     await setToolsOff(db, a, ['calc', 'calc', 'Bad Name!', 'now']);
     expect((await getConversation(db, a))?.toolsOff).toEqual(['calc', 'now']);
     expect((await getConversation(db, b))?.toolsOff).toEqual([]);

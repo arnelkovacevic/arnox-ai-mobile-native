@@ -11,8 +11,8 @@ describe('prilozi razgovora (migracija v10)', () => {
   });
 
   it('prilog se vezuje za razgovor i može se izlistati i obrisati', async () => {
-    const a = await createConversation(db, 'A', 'm');
-    const b = await createConversation(db, 'B', 'm');
+    const a = await createConversation(db, 'A', 'm', null, 'u1');
+    const b = await createConversation(db, 'B', 'm', null, 'u1');
     const id = await addAttachment(db, a, { serverId: 7, kind: 'pdf', name: 'doc.pdf', size: 100, units: 10, chunks: 12 });
     expect((await listAttachments(db, a)).map((r) => r.name)).toEqual(['doc.pdf']);
     expect(await listAttachments(db, b)).toEqual([]);
@@ -22,7 +22,7 @@ describe('prilozi razgovora (migracija v10)', () => {
   });
 
   it('brisanje razgovora briše i njegove priloge lokalno', async () => {
-    const a = await createConversation(db, 'A', 'm');
+    const a = await createConversation(db, 'A', 'm', null, 'u1');
     await addAttachment(db, a, { serverId: 1, kind: 'csv', name: 'data.csv', size: 1, units: 5, chunks: 1 });
     await db.runAsync('DELETE FROM conversations WHERE id = ?', a);
     const left = await db.getAllAsync<{ c: number }>('SELECT COUNT(*) AS c FROM attachments');

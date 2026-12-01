@@ -6,6 +6,7 @@ import { Platform } from 'react-native';
 
 import { DATABASE_NAME, SQLiteProvider, onDatabaseInit } from '@/db';
 import { AppOverlays } from '@/components/overlays';
+import { SyncRunner } from '@/sync/sync-runner';
 import { ThemeProvider, useTheme } from '@/theme/theme';
 import { I18nProvider, useI18n } from '@/i18n';
 
@@ -44,6 +45,7 @@ export default function RootLayout() {
         <ThemeProvider>
           <I18nProvider>
             <AppOverlays>
+              <SyncRunner />
               <ThemedStack />
             </AppOverlays>
           </I18nProvider>
