@@ -1,9 +1,14 @@
 // Ekran "Personalizza" (kao u screenshotu): alati, memorija, ton i konektori. Konektori su
 // pripremljeni, ali još nisu aktivni (dolaze u kasnijim fazama).
-import { ScrollView, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
+import { getServerUrl } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+import { getCalendarState } from '@/api/calendar';
+import { calendarSummaryKey } from '@/calendar/summary';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
 
 export default function PersonalizeSettings() {
@@ -12,12 +17,30 @@ export default function PersonalizeSettings() {
   const styles = useSettingsStyles();
   const { t } = useI18n();
 
-  // Konektori: naziv, ikona. Trenutno svi "Uskoro".
-  const connectors: { key: 'connEmail' | 'connCalendar' | 'connContacts' | 'connReminders' | 'connPasswords' | 'connLocation'; icon: 'mail-outline' | 'calendar-outline' | 'people-outline' | 'alarm-outline' | 'key-outline' | 'location-outline' }[] = [
+  // Sažetak postavki kalendara (čitanje i pisanje), sa servera. Na webu se ne prikazuje.
+  const [calSummary, setCalSummary] = useState<TKey>('calSummaryOff');
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const id = setTimeout(() => {
+      void (async () => {
+        const url = getServerUrl();
+        const token = await loadToken().catch(() => null);
+        if (!url || !token) return;
+        try {
+          const st = await getCalendarState(url, token);
+          setCalSummary(calendarSummaryKey(st.settings.read_mode, st.settings.write_mode));
+        } catch {
+          // Bez veze ostaje zadnji prikaz.
+        }
+      })();
+    }, 0);
+    return () => clearTimeout(id);
+  }, []);
+
+  // Konektori: naziv, ikona. Trenutno svi "Uskoro". Kalendar i Promemorija su "Na ovom uređaju".
+  const connectors: { key: 'connEmail' | 'connContacts' | 'connPasswords' | 'connLocation'; icon: 'mail-outline' | 'people-outline' | 'key-outline' | 'location-outline' }[] = [
     { key: 'connEmail', icon: 'mail-outline' },
-    { key: 'connCalendar', icon: 'calendar-outline' },
     { key: 'connContacts', icon: 'people-outline' },
-    { key: 'connReminders', icon: 'alarm-outline' },
     { key: 'connPasswords', icon: 'key-outline' },
     { key: 'connLocation', icon: 'location-outline' },
   ];
@@ -31,6 +54,13 @@ export default function PersonalizeSettings() {
           <Row label={t('personalizeMemory')} icon="book-outline" disabled />
           <Row label={t('personalizeTone')} icon="happy-outline" value={t('toneDefault')} disabled last />
         </Section>
+
+        {Platform.OS !== 'web' ? (
+          <Section title={t('connDeviceTitle')}>
+            <Row label={t('connCalendar')} icon="calendar-outline" value={t(calSummary)} chevron onPress={() => router.push('/settings/calendar')} />
+            <Row label={t('connReminders')} icon="alarm-outline" value={t('connectSoon')} disabled last />
+          </Section>
+        ) : null}
 
         <Section footer={t('connectHint')}>
           {connectors.map((c, index) => (

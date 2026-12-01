@@ -1,14 +1,18 @@
 // Modal "+" (kao na referentnim slikama 14 i 15): grupe kartica sa prekidačima. Sadržaj se skroluje
 // sam (zaglavlje sa X je uvijek vidljivo). "Dodaj datoteku" dodaje prilog. "Strumenti" je sekcija:
 // glavni prekidač, a klik na red otvara listu pojedinačnih alata, svaki sa svojim prekidačem.
-import { useMemo, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
 import { toolRows } from '@/chat/tools-state';
 import type { WebMode } from '@/db/conversations';
 import { getServerUrl } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+import { getCalendarState } from '@/api/calendar';
+import { calendarSummaryKey } from '@/calendar/summary';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { useTheme } from '@/theme/theme';
 
@@ -119,6 +123,24 @@ export function PlusSheet({
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  // Stanje kalendarskog konektora (sa servera), učitava se kad se otvori lista konektora.
+  const [calSummary, setCalSummary] = useState<TKey | null>(null);
+  const router = useRouter();
+  useEffect(() => {
+    if (!connectorsOpen || Platform.OS === 'web') return;
+    void (async () => {
+      const url = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!url || !token) return;
+      try {
+        const st = await getCalendarState(url, token);
+        setCalSummary(calendarSummaryKey(st.settings.read_mode, st.settings.write_mode));
+      } catch {
+        // Bez veze ostaje zadnji prikaz.
+      }
+    })();
+  }, [connectorsOpen]);
   const rows = toolRows(masterOn, supportsTools, toolsOff, webMode);
   const device = getServerUrl();
   const comingSoon = t('comingSoonShort');
@@ -247,7 +269,36 @@ export function PlusSheet({
       </Group>
 
       <Group styles={styles}>
-        <Line icon="git-network-outline" label={t('plusConnectors')} value={comingSoon} chevron disabled styles={styles} colors={colors} />
+        {Platform.OS === 'web' ? (
+          <Line icon="git-network-outline" label={t('plusConnectors')} value={comingSoon} chevron disabled styles={styles} colors={colors} />
+        ) : (
+          <Line
+            icon="git-network-outline"
+            label={t('plusConnectors')}
+            chevron
+            expanded={connectorsOpen}
+            onPress={() => setConnectorsOpen((v) => !v)}
+            last={!connectorsOpen}
+            styles={styles}
+            colors={colors}
+          />
+        )}
+        {connectorsOpen && Platform.OS !== 'web' ? (
+          // Trenutno samo kalendar. Klik otvara njegove postavke.
+          <Line
+            indent
+            last
+            icon="calendar-outline"
+            label={t('connCalendar')}
+            value={calSummary ? t(calSummary) : undefined}
+            onPress={() => {
+              onClose();
+              router.push('/settings/calendar');
+            }}
+            styles={styles}
+            colors={colors}
+          />
+        ) : null}
         <Line icon="document-text-outline" label={t('plusSkills')} value={comingSoon} chevron disabled last styles={styles} colors={colors} />
       </Group>
     </BottomSheet>

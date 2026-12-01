@@ -33,12 +33,26 @@ export const nowTool: Tool = {
   requiresConfirmation: false,
   run() {
     const now = new Date();
+    // Datum i vrijeme u zoni Europe/Rome, jasno odvojeni (model ne smije izvesti datum iz ISO zapisa).
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Rome',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'long',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
     return {
       ok: true,
       result: {
+        date: `${get('year')}-${get('month')}-${get('day')}`,
+        weekday: get('weekday'),
+        time: `${get('hour')}:${get('minute')}`,
+        timezone: 'Europe/Rome',
         iso: now.toISOString(),
-        local: now.toString(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
     };
   },

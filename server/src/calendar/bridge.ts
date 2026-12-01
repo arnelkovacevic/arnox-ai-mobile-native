@@ -1,0 +1,125 @@
+// Most između servera i telefona za kalendar. Telefon drži dugi zahtjev (long-poll) i čeka zahtjeve;
+// server šalje zahtjev, telefon odgovara. Događaji se NE spremaju: postoje samo dok traje jedan poziv.
+// Bez telefona koji čeka, zahtjev odmah vraća grešku (nikad tiha prazna lista). Timeout je 10 s.
+import { randomUUID } from 'node:crypto';
+
+export const BRIDGE_TIMEOUT_MS = 10_000;
+export const BRIDGE_POLL_MS = 20_000;
+export const UNAVAILABLE = 'calendar_unavailable';
+
+export type BridgeOp = 'list_events' | 'create_event';
+
+export interface BridgeRequest {
+  id: string;
+  op: BridgeOp;
+  params: Record<string, unknown>;
+}
+
+export interface BridgeEvent {
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  calendar: string;
+}
+
+// Odgovor telefona: lista događaja (čitanje) ili potvrda kreiranog događaja (pisanje).
+export type BridgeReply = { ok: true; events: BridgeEvent[] } | { ok: true; created: BridgeCreated } | { ok: false; error: string };
+
+export interface BridgeCreated {
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  calendar: string;
+}
+
+interface PendingRequest {
+  userId: number;
+  resolve: (reply: BridgeReply) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class CalendarBridge {
+  // Telefon koji trenutno čeka zahtjeve (po korisniku). Samo jedan po korisniku.
+  private readonly pollers = new Map<number, (requests: BridgeRequest[]) => void>();
+  private readonly pending = new Map<string, PendingRequest>();
+
+  constructor(
+    private readonly timeoutMs: number = BRIDGE_TIMEOUT_MS,
+    private readonly pollMs: number = BRIDGE_POLL_MS
+  ) {}
+
+  // Telefon čeka zahtjeve. Vraća odmah ako ih ima, inače prazan niz posle pollMs.
+  poll(userId: number): Promise<BridgeRequest[]> {
+    return new Promise<BridgeRequest[]>((resolve) => {
+      // Stari čekalac istog korisnika dobija prazan odgovor (telefon je ponovo pokrenuo čekanje).
+      this.pollers.get(userId)?.([]);
+      const finish = (requests: BridgeRequest[]) => {
+        clearTimeout(timer);
+        if (this.pollers.get(userId) === finish) this.pollers.delete(userId);
+        resolve(requests);
+      };
+      const timer = setTimeout(() => finish([]), this.pollMs);
+      this.pollers.set(userId, finish);
+    });
+  }
+
+  // Zahtjev telefonu. Bez čekajućeg telefona: odmah greška.
+  request(userId: number, op: BridgeOp, params: Record<string, unknown>): Promise<BridgeReply> {
+    const poller = this.pollers.get(userId);
+    if (!poller) return Promise.resolve({ ok: false, error: UNAVAILABLE });
+    const id = randomUUID();
+    return new Promise<BridgeReply>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, error: UNAVAILABLE });
+      }, this.timeoutMs);
+      this.pending.set(id, { userId, resolve, timer });
+      poller([{ id, op, params }]);
+    });
+  }
+
+  // Odgovor telefona. Prihvata se samo za vlastiti zahtjev; false za tuđi ili istekao.
+  respond(userId: number, id: string, reply: BridgeReply): boolean {
+    const p = this.pending.get(id);
+    if (!p || p.userId !== userId) return false;
+    clearTimeout(p.timer);
+    this.pending.delete(id);
+    p.resolve(reply);
+    return true;
+  }
+}
+
+const MAX_TEXT = 200;
+const MAX_REPLY_EVENTS = 500;
+
+// Provjera odgovora telefona: tačan oblik, tekst ograničen, nema dodatnih polja (bilješke, pozvani, lokacija
+// i slično se ne prihvataju ni ne čuvaju). Vraća null za neispravan odgovor.
+export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: unknown; created?: unknown }): BridgeReply | null {
+  if (body.ok === false) {
+    if (typeof body.error !== 'string' || body.error.length > MAX_TEXT) return null;
+    return { ok: false, error: body.error };
+  }
+  if (body.created !== undefined) {
+    const c = body.created as Record<string, unknown>;
+    if (typeof c !== 'object' || c === null) return null;
+    if (typeof c.title !== 'string' || c.title.length > MAX_TEXT) return null;
+    if (typeof c.start !== 'string' || typeof c.end !== 'string' || c.start.length > 40 || c.end.length > 40) return null;
+    if (typeof c.allDay !== 'boolean') return null;
+    if (typeof c.calendar !== 'string' || c.calendar.length > MAX_TEXT) return null;
+    return { ok: true, created: { title: c.title, start: c.start, end: c.end, allDay: c.allDay, calendar: c.calendar } };
+  }
+  if (!Array.isArray(body.events) || body.events.length > MAX_REPLY_EVENTS) return null;
+  const events: BridgeEvent[] = [];
+  for (const raw of body.events) {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const e = raw as Record<string, unknown>;
+    if (typeof e.title !== 'string' || e.title.length > MAX_TEXT) return null;
+    if (typeof e.start !== 'string' || typeof e.end !== 'string' || e.start.length > 40 || e.end.length > 40) return null;
+    if (typeof e.allDay !== 'boolean') return null;
+    if (typeof e.calendar !== 'string' || e.calendar.length > MAX_TEXT) return null;
+    events.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, calendar: e.calendar });
+  }
+  return { ok: true, events };
+}

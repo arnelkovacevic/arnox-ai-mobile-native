@@ -127,6 +127,28 @@ ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'bs';
 `,
   },
+  {
+    // Konektor Kalendar (faza 1): samo postavke, nikad događaji ni sadržaj kalendara.
+    // Vraćanje (ručno, ako treba): DROP TABLE calendar_selection; DROP TABLE calendar_settings; i PRAGMA user_version = 8.
+    version: 9,
+    sql: `
+CREATE TABLE calendar_settings (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  read_mode TEXT NOT NULL DEFAULT 'always' CHECK (read_mode IN ('never', 'ask', 'always')),
+  write_mode TEXT NOT NULL DEFAULT 'ask' CHECK (write_mode IN ('never', 'ask', 'always')),
+  write_account TEXT,
+  write_calendar TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE calendar_selection (
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  account_name TEXT NOT NULL,
+  calendar_name TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  PRIMARY KEY (user_id, account_name, calendar_name)
+);
+`,
+  },
 ];
 
 export interface UserRow {

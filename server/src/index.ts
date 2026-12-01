@@ -7,6 +7,9 @@ import { AccountStore } from './auth/store.js';
 import { HistoryStore } from './history/store.js';
 import { createSearchAttachmentTool } from './attachments/search-tool.js';
 import { createAttachmentReadTools } from './attachments/read-tools.js';
+import { CalendarBridge } from './calendar/bridge.js';
+import { CalendarStore } from './calendar/settings.js';
+import { createCalendarTools } from './calendar/tools.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import { duckDuckGo } from './tools/search.js';
@@ -44,6 +47,10 @@ const attachments = new AttachmentStore(config.attachmentsDbPath);
 // Računi i sesije: baza na disku. Prijava se radi kroz /auth/login.
 const accounts = new AccountStore(config.accountsDbPath);
 
+// Kalendar: most prema telefonu (događaji se ne spremaju). Alati se prave po korisniku i po dozvoli iz postavki.
+const calendarBridge = new CalendarBridge();
+const calendarStore = new CalendarStore(accounts.database());
+
 const app = createApp({
   config,
   ollama: createOllamaClient(),
@@ -58,8 +65,32 @@ const app = createApp({
     ...tools,
     createSearchAttachmentTool(attachments, userId, attachmentIds, (line) => console.log(line)),
     ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
+    ...calendarToolsFor(userId),
   ],
+  calendarBridge,
 });
+
+// Alati kalendara za korisnika: nema ih kad je dozvola "Nikad"; "Pitaj" traži potvrdu; "Uvijek" poziva direktno.
+function calendarToolsFor(userId: number) {
+  const { settings, selection } = calendarStore.get(userId);
+  if (settings.read_mode === 'never' && settings.write_mode === 'never') return [];
+  // Isključeni kalendari se ne šalju telefonu (zadano je uključeno).
+  const exclude = selection.filter((r) => !r.enabled).map((r) => ({ account_name: r.account_name, calendar_name: r.calendar_name }));
+  // Kalendar za pisanje: ako nije izabran, telefon bira zadani (Gmail).
+  const writeTarget =
+    settings.write_account !== null && settings.write_calendar !== null
+      ? { account_name: settings.write_account, calendar_name: settings.write_calendar }
+      : null;
+  return createCalendarTools({
+    userId,
+    bridge: calendarBridge,
+    mode: settings.read_mode === 'never' ? undefined : settings.read_mode,
+    writeMode: settings.write_mode,
+    writeTarget,
+    exclude,
+    log: (line) => console.log(line),
+  });
+}
 
 const server = createServer(app);
 // Vrijeme za primanje CIJELOG tijela zahtjeva. 10 s je prekidalo upload XLSX/PDF fajla od nekoliko MB

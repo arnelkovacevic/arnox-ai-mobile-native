@@ -1,8 +1,8 @@
 // Zajednički donji modal (bottom sheet) za modale "+" i izbor modela. Nije native modal: iscrtava se
 // preko ekrana, pa je isti na telefonu i na webu. Pozadina je ODVOJENA od sadržaja, pa skrolovanje
 // unutra nikad ne zatvara modal. Zaglavlje: naslov u sredini i staklen X desno (bez praznog dugmeta).
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { Animated, Dimensions, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Dimensions, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Radius, Type, type Palette } from '@/constants/tokens';
@@ -19,6 +19,13 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [dragY] = useState(() => new Animated.Value(0));
+
+  // Ulazak: prozor klizi odozdo kad se otvori (bez nativnog modala, pa nema zaključavanja ekrana).
+  useEffect(() => {
+    if (!visible) return;
+    dragY.setValue(600);
+    Animated.timing(dragY, { toValue: 0, duration: 220, useNativeDriver: true }).start();
+  }, [visible, dragY]);
 
   // Zatvaranje: vraća pomak na nulu (da sljedeće otvaranje počne čisto), pa javi roditelju.
   const dismiss = useCallback(() => {
@@ -57,10 +64,13 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
     }
   };
 
+  // Zatvoreno: ništa se ne iscrtava (ni dodiri ni sloj iznad ekrana).
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <View style={[styles.root, StyleSheet.absoluteFill]}>
       <View style={styles.root}>
-        {/* Pozadina je sloj ispod modala: dodir na nju zatvara modal, ali sadržaj nije njen dio. */}
+        {/* Pozadina je sloj ispod prozora: dodir na nju zatvara prozor, ali sadržaj nije njen dio. */}
         <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="close">
           <BlurView intensity={35} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
         </Pressable>
@@ -90,7 +100,7 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
           </ScrollView>
         </Animated.View>
       </View>
-    </Modal>
+    </View>
   );
 }
 
@@ -100,6 +110,7 @@ function makeStyles(c: Palette) {
       flex: 1,
       justifyContent: 'flex-end',
       backgroundColor: c.overlay,
+      zIndex: 100,
     },
     sheet: {
       maxHeight: Dimensions.get('window').height * 0.88,

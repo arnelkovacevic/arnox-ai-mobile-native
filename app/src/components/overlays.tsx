@@ -249,12 +249,15 @@ export function useCallWithToast() {
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
+    // Poruke su uvijek iznad prozora i ekrana (inače se sakriju ispod donjeg prozora, a ekran ostaje blokiran).
     toastHost: {
       position: 'absolute',
       top: 60,
       left: 0,
       right: 0,
       alignItems: 'center',
+      zIndex: 1000,
+      elevation: 1000,
     },
     toast: {
       backgroundColor: c.surfaceHigh,

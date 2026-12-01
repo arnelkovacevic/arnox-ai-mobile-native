@@ -1,0 +1,102 @@
+// Telefon odgovara na zahtjeve kalendara sa servera. Radi samo dok je aplikacija u prvom planu i korisnik
+// je prijavljen. Događaji se ne spremaju: šalju se serveru samo kao odgovor na jedan zahtjev.
+import { useEffect } from 'react';
+import { AppState, Platform } from 'react-native';
+import * as LegacyCalendar from 'expo-calendar/legacy';
+import { getServerUrl } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+import { getCalendarState } from '@/api/calendar';
+import { pollBridgeRequests, postBridgeAnswer, type BridgeRequestIn } from '@/api/calendar-bridge';
+import { answerCreateEvent, answerListEvents, type ExcludeItem, type ReadMode } from '@/calendar/bridge-logic';
+import { listCalendars as listPhoneCalendars } from '@/calendar/native';
+
+const RETRY_MS = 5000;
+
+// Stvarna čitanja s telefona za jedan zahtjev. Postavke se čitaju sa servera pri svakom zahtjevu.
+async function handleOne(req: BridgeRequestIn, url: string, token: string): Promise<void> {
+  const state = await getCalendarState(url, token);
+  if (req.op === 'create_event') {
+    const createAnswer = await answerCreateEvent(req.params, {
+      writeMode: async () => state.settings.write_mode as ReadMode,
+      listCalendars: async () => {
+        const list = await listPhoneCalendars();
+        return list.map((c) => ({ id: c.id, title: c.title, sourceName: c.sourceName, allowsModifications: c.allowsModifications }));
+      },
+      createEvent: (calendarId, details) => LegacyCalendar.createEventAsync(calendarId, details),
+    });
+    await postBridgeAnswer(url, token, req.id, createAnswer);
+    return;
+  }
+  if (req.op !== 'list_events') {
+    await postBridgeAnswer(url, token, req.id, { ok: false, error: 'nepoznat zahtjev' });
+    return;
+  }
+  const readMode = state.settings.read_mode as ReadMode;
+  const exclude: ExcludeItem[] = state.selection.filter((r) => !r.enabled).map((r) => ({ account_name: r.account_name, calendar_name: r.calendar_name }));
+  const answer = await answerListEvents(req.params, {
+    readMode: async () => readMode,
+    exclude: async () => exclude,
+    listCalendars: async () => {
+      const list = await listPhoneCalendars();
+      return list.map((c) => ({ id: c.id, title: c.title, sourceName: c.sourceName }));
+    },
+    getEvents: async (ids, from, to) =>
+      (await LegacyCalendar.getEventsAsync(ids, from, to)).map((e) => ({
+        title: e.title,
+        startDate: e.startDate,
+        endDate: e.endDate,
+        allDay: e.allDay,
+        calendarId: e.calendarId,
+      })),
+  });
+  await postBridgeAnswer(url, token, req.id, answer);
+}
+
+// Pokreće petlju: čeka zahtjeve (dugi poziv), odgovara na njih, pa ponovo čeka. Zaustavlja se pri izlasku iz aplikacije.
+export function CalendarBridgeRunner() {
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let active = false;
+    let stopped = false;
+
+    const loop = async () => {
+      while (!stopped && active) {
+        const url = getServerUrl();
+        const token = await loadToken().catch(() => null);
+        if (!url || !token) {
+          await new Promise((r) => setTimeout(r, RETRY_MS));
+          continue;
+        }
+        try {
+          const requests = await pollBridgeRequests(url, token);
+          for (const req of requests) {
+            if (stopped || !active) break;
+            await handleOne(req, url, token);
+          }
+        } catch {
+          // Bez veze ili greška: čeka se pa se pokušava ponovo. Nikad se ne šalje sadržaj u dnevnik.
+          await new Promise((r) => setTimeout(r, RETRY_MS));
+        }
+      }
+    };
+
+    const sub = AppState.addEventListener('change', (state) => {
+      const next = state === 'active';
+      if (next && !active) {
+        active = true;
+        void loop();
+      }
+      if (!next) active = false;
+    });
+    if (AppState.currentState === 'active') {
+      active = true;
+      void loop();
+    }
+    return () => {
+      stopped = true;
+      active = false;
+      sub.remove();
+    };
+  }, []);
+  return null;
+}

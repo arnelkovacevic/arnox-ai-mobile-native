@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n, type TKey } from '@/i18n';
-import { useDialog, useActionSheet, useToast } from '@/components/overlays';
+import { useDialog, useToast } from '@/components/overlays';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Row, Section, SettingsHeader, RoundHeaderButton, ToggleRow, useSettingsStyles } from '@/components/settings-ui';
 import { AuthField, PasswordField } from '@/components/auth-field';
@@ -17,6 +17,37 @@ import { useProfile } from '@/profile/use-profile';
 import { passwordRuleStatus, passwordsValid, PASSWORD_RULES, type PasswordRule } from '@/profile/password-rules';
 
 const LANGS: Language[] = ['bs', 'it', 'en', 'de'];
+
+// Izbor u jednom redu dugmadi (bez dodatnog prozora iznad modala).
+function Choice<T extends string>({ options, value, onChange, disabled }: { options: { key: T; label: string }[]; value: T; onChange: (v: T) => void; disabled?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', paddingVertical: 8, opacity: disabled ? 0.5 : 1 }}>
+      {options.map((o) => {
+        const active = o.key === value;
+        return (
+          <Pressable
+            key={o.key}
+            disabled={disabled}
+            onPress={() => onChange(o.key)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            style={{
+              paddingHorizontal: 14,
+              height: 40,
+              borderRadius: 20,
+              justifyContent: 'center',
+              borderWidth: 1,
+              borderColor: active ? colors.accent : colors.border,
+              backgroundColor: active ? colors.accent : 'transparent',
+            }}>
+            <Text style={{ color: active ? colors.accentText : colors.text, fontSize: 15 }}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 const LANG_KEY: Record<Language, TKey> = { bs: 'langBs', it: 'langIt', en: 'langEn', de: 'langDe' };
 const RULE_KEY: Record<PasswordRule, TKey> = {
   length: 'usersRuleLength',
@@ -63,7 +94,6 @@ export default function UsersScreen() {
   const { colors } = useTheme();
   const toast = useToast();
   const dialog = useDialog();
-  const sheet = useActionSheet();
   const { profile } = useProfile();
 
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -143,24 +173,6 @@ export default function UsersScreen() {
     }
   };
 
-  const pickRole = (current: 'user' | 'admin', onPick: (r: 'user' | 'admin') => void) => {
-    sheet.show({
-      cancelText: t('cancel'),
-      items: [
-        { label: t('roleUser'), onPress: () => onPick('user') },
-        { label: t('roleAdmin'), onPress: () => onPick('admin') },
-      ],
-    });
-    void current;
-  };
-
-  const pickLanguage = (onPick: (l: Language) => void) => {
-    sheet.show({
-      cancelText: t('cancel'),
-      items: LANGS.map((code) => ({ label: t(LANG_KEY[code]), onPress: () => onPick(code) })),
-    });
-  };
-
   const changeRole = async (target: AdminUser, next: 'user' | 'admin') => {
     const url = getServerUrl();
     const token = await loadToken().catch(() => null);
@@ -235,16 +247,19 @@ export default function UsersScreen() {
       </ScrollView>
 
       {/* Detalji korisnika: uloga i prekidač za onemogućavanje. Za vlastiti račun sve je onemogućeno. */}
-      <BottomSheet visible={selected !== null} title={selected?.full_name || selected?.email || ''} onClose={() => setSelected(null)}>
-        {selected ? (
+      {selected ? (
+        <BottomSheet visible title={selected.full_name || selected.email} onClose={() => setSelected(null)}>
           <View>
             {self ? <Text style={{ color: colors.textSecondary, paddingVertical: 8 }}>{t('usersSelfHint')}</Text> : null}
-            <Row
-              label={t('usersFieldRole')}
-              value={selected.role === 'admin' ? t('roleAdmin') : t('roleUser')}
+            <Text style={{ color: colors.textSecondary, paddingTop: 8 }}>{t('usersFieldRole')}</Text>
+            <Choice
               disabled={self}
-              onPress={self ? undefined : () => pickRole(selected.role, (r) => void changeRole(selected, r))}
-              chevron={!self}
+              value={selected.role}
+              options={[
+                { key: 'user' as const, label: t('roleUser') },
+                { key: 'admin' as const, label: t('roleAdmin') },
+              ]}
+              onChange={(r) => void changeRole(selected, r)}
             />
             <ToggleRow
               label={t('usersDisabledToggle')}
@@ -256,11 +271,12 @@ export default function UsersScreen() {
               }}
             />
           </View>
-        ) : null}
-      </BottomSheet>
+        </BottomSheet>
+      ) : null}
 
       {/* Novi korisnik: ime, e-mail, lozinka i potvrda, uloga i jezik. Pravila lozinke se prikazuju dok se kuca. */}
-      <BottomSheet visible={creating} title={t('usersNewTitle')} onClose={closeCreate}>
+      {creating ? (
+      <BottomSheet visible title={t('usersNewTitle')} onClose={closeCreate}>
         <ScrollView keyboardShouldPersistTaps="handled">
           {/* Polja kao na prijavi: pilula, visina 56, lozinka sa okom. */}
           <View style={{ gap: 12, paddingVertical: 8 }}>
@@ -285,8 +301,17 @@ export default function UsersScreen() {
             ))}
             {confirm.length > 0 && confirm !== password ? <Text style={{ color: colors.danger, fontSize: 14 }}>{t('usersPasswordsMismatch')}</Text> : null}
           </View>
-          <Row label={t('usersFieldRole')} value={role === 'admin' ? t('roleAdmin') : t('roleUser')} onPress={() => pickRole(role, setRole)} chevron />
-          <Row label={t('generalLanguage')} value={t(LANG_KEY[language])} onPress={() => pickLanguage(setLanguage)} chevron last />
+          <Text style={{ color: colors.textSecondary, paddingTop: 8 }}>{t('usersFieldRole')}</Text>
+          <Choice
+            value={role}
+            options={[
+              { key: 'user' as const, label: t('roleUser') },
+              { key: 'admin' as const, label: t('roleAdmin') },
+            ]}
+            onChange={setRole}
+          />
+          <Text style={{ color: colors.textSecondary, paddingTop: 8 }}>{t('generalLanguage')}</Text>
+          <Choice value={language} options={LANGS.map((code) => ({ key: code, label: t(LANG_KEY[code]) }))} onChange={setLanguage} />
           <Pressable
             onPress={() => void submitCreate()}
             disabled={!canCreate}
@@ -295,6 +320,7 @@ export default function UsersScreen() {
           </Pressable>
         </ScrollView>
       </BottomSheet>
+      ) : null}
     </View>
   );
 }

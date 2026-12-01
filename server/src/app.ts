@@ -24,6 +24,9 @@ import { readUpload } from './attachments/upload.js';
 import { ATTACHMENT_NOTE } from './attachments/note.js';
 import { AVATAR_MAX_BYTES, NAME_MAX_CHARS, NICKNAME_MAX_CHARS, detectImageType, normalizeField } from './auth/profile.js';
 import { createAdminLimiter, createUserByAdmin, isLanguage, toPublic, updateUserByAdmin } from './admin/users.js';
+import { CalendarStore, parseSettingsBody } from './calendar/settings.js';
+import { CalendarBridge, parseBridgeReply } from './calendar/bridge.js';
+import { CALENDAR_TOOL_NAMES } from './calendar/tools.js';
 import { HISTORY_TOKEN_BUDGET } from './config.js';
 import { extractTextCalls } from './tools/text-calls.js';
 
@@ -49,6 +52,8 @@ export interface AppDeps {
   attachments?: AttachmentStore;
   // Ikone izvora (favicon). Bez ovoga ruta vraća 503, a klijent prikazuje inicijale.
   favicons?: FaviconService;
+  // Most prema telefonu za kalendar (zahtjevi za događaje; događaji se ne spremaju).
+  calendarBridge?: CalendarBridge;
   // Alati za zahtjev; prima id-jeve priloga razgovora (npr. za search_attachment).
   toolsFor?: (ctx: { attachmentIds: number[]; userId: number }) => Tool[];
 }
@@ -278,6 +283,66 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     return { id: info.id, name: info.name, kind: info.kind, size: info.size, status: 'ready' };
   }
 
+  // Most prema telefonu: GET /calendar/requests (telefon čeka zahtjeve) i POST /calendar/responses (odgovor).
+  // Odgovor se prihvata samo za vlastiti zahtjev; događaji se ne spremaju ni u bazu ni u dnevnik.
+  async function handleCalendarBridge(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser, path: string): Promise<number> {
+    const bridge = deps.calendarBridge;
+    if (!bridge) return reply(res, 503, { error: 'calendar_disabled' }, cors);
+    if (path === '/calendar/requests') {
+      if (req.method !== 'GET') {
+        req.resume();
+        return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET', ...cors });
+      }
+      req.resume();
+      const requests = await bridge.poll(user.id);
+      return reply(res, 200, { requests }, cors);
+    }
+    if (req.method !== 'POST') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'POST', ...cors });
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, 262144);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const body = parseJsonOrNull(raw) as { id?: unknown; ok?: unknown; events?: unknown; error?: unknown } | null;
+    if (typeof body !== 'object' || body === null || typeof body.id !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(body.id) || typeof body.ok !== 'boolean') {
+      return reply(res, 400, { error: 'invalid_request' }, cors);
+    }
+    const parsed = parseBridgeReply(body as { ok: unknown; events?: unknown; error?: unknown });
+    if (!parsed) return reply(res, 400, { error: 'invalid_request' }, cors);
+    if (!bridge.respond(user.id, body.id, parsed)) return reply(res, 404, { error: 'unknown_request' }, cors);
+    return reply(res, 200, { ok: true }, cors);
+  }
+
+  // Konektor Kalendar: GET i PUT postavki vlastitog korisnika (samo postavke, nikad događaji).
+  async function handleCalendarSettings(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    const store = new CalendarStore(deps.accounts.database());
+    if (req.method === 'GET') {
+      req.resume();
+      return reply(res, 200, store.get(user.id), cors);
+    }
+    if (req.method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, PUT', ...cors });
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, 16384);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const parsed = parseSettingsBody(parseJsonOrNull(raw));
+    if (!parsed.ok) return reply(res, 400, { error: 'invalid_request', field: parsed.field, reason: parsed.reason }, cors);
+    store.save(user.id, parsed.settings, parsed.selection, Date.now());
+    // Dnevnik: samo šta je promijenjeno (bez imena naloga i kalendara).
+    log(`CALENDAR settings_changed user=${user.id} selection=${parsed.selection.length}`);
+    return reply(res, 200, store.get(user.id), cors);
+  }
+
   // Admin rute: samo za administratore. Ograničenje kreiranja je po administratoru.
   const allowAdminCreate = createAdminLimiter();
 
@@ -387,7 +452,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const known = new Set(toolset.map((t) => t.name));
       const dropped = body.enabledTools.filter((n) => !known.has(n)).length;
       if (dropped > 0) log(`TOOLS ignored ${dropped}`);
-      allowed = toolset.filter((t) => body.enabledTools!.includes(t.name));
+      // Alati kalendara ne traže uključivanje u listi: dozvola je u postavkama kalendara (vidi calendar/settings).
+      // Kad su kalendarski alati dostupni, "now" je uvijek uz njih: model prvo mora znati današnji datum i sat.
+      const calendarOn = toolset.some((t) => (CALENDAR_TOOL_NAMES as readonly string[]).includes(t.name));
+      allowed = toolset.filter(
+        (t) =>
+          body.enabledTools!.includes(t.name) ||
+          (CALENDAR_TOOL_NAMES as readonly string[]).includes(t.name) ||
+          (calendarOn && t.name === 'now'),
+      );
     }
     // Glavni prekidač isključen (tools:false) ili nijedan dozvoljen alat: alati se ne šalju.
     const toolsOn = body.tools === true && allowed.length > 0;
@@ -445,6 +518,16 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         .map((info) => `- id ${info.id}: ${info.name} (${info.kind}, ${info.units} ${info.kind === 'pdf' ? 'str.' : 'redova'})`);
       const content = listed.length > 0 ? `${ATTACHMENT_NOTE}\nPrilozi ovog razgovora (u alatima koristi ove id-jeve):\n${listed.join('\n')}` : ATTACHMENT_NOTE;
       messages.unshift({ role: 'system', content });
+    }
+    // Kalendar: model odmah poziva alat, bez pitanja korisniku za datum ili radno vrijeme.
+    if (toolsOn && allowed.some((t) => (CALENDAR_TOOL_NAMES as readonly string[]).includes(t.name))) {
+      messages.unshift({
+        role: 'system',
+        content:
+          'Za kalendar i datume: kad korisnik spomene datum ili vrijeme (danas, sutra, sada, ovaj petak...), PRVO pozovi alat now da znaš tačan datum i sat u zoni Europe/Rome. ' +
+          'Zatim odmah pozovi list_events, find_free_time ili create_event. Ne pitaj korisnika za datum, raspon ni radno vrijeme. ' +
+          'Ako raspon nije naveden, uzmi DANAS i cijeli dan 00:00–24:00. Odgovori kratko, sa naslovima i vremenima iz rezultata.',
+      });
     }
     const toolSchemas = toolsOn
       ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
@@ -1107,6 +1190,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (path === '/auth/profile') return handleProfile(req, res, cors, user as ResolvedUser);
     if (path === '/auth/avatar') return handleAvatar(req, res, cors, user as ResolvedUser);
     if (path === '/admin/users' || path.startsWith('/admin/users/')) return handleAdminUsers(req, res, cors, user as ResolvedUser, path);
+    if (path === '/calendar/settings') return handleCalendarSettings(req, res, cors, user as ResolvedUser);
+    if (path === '/calendar/requests' || path === '/calendar/responses') return handleCalendarBridge(req, res, cors, user as ResolvedUser, path);
     if (path === '/conversations' || path.startsWith('/conversations/')) {
       return handleConversations(req, res, cors, user as ResolvedUser, method, path);
     }
