@@ -7,7 +7,7 @@ export const BRIDGE_TIMEOUT_MS = 10_000;
 export const BRIDGE_POLL_MS = 20_000;
 export const UNAVAILABLE = 'calendar_unavailable';
 
-export type BridgeOp = 'list_events' | 'create_event';
+export type BridgeOp = 'list_events' | 'create_event' | 'list_reminders' | 'create_reminder';
 
 export interface BridgeRequest {
   id: string;
@@ -23,8 +23,18 @@ export interface BridgeEvent {
   calendar: string;
 }
 
-// Odgovor telefona: lista događaja (čitanje) ili potvrda kreiranog događaja (pisanje).
-export type BridgeReply = { ok: true; events: BridgeEvent[] } | { ok: true; created: BridgeCreated } | { ok: false; error: string };
+export interface BridgeReminder {
+  title: string;
+  due: string | null;
+  list: string;
+}
+
+// Odgovor telefona: lista događaja, lista podsjetnika ili potvrda kreiranog zapisa (događaj ili podsjetnik).
+export type BridgeReply =
+  | { ok: true; events: BridgeEvent[] }
+  | { ok: true; reminders: BridgeReminder[] }
+  | { ok: true; created: BridgeCreated }
+  | { ok: false; error: string };
 
 export interface BridgeCreated {
   title: string;
@@ -96,7 +106,7 @@ const MAX_REPLY_EVENTS = 500;
 
 // Provjera odgovora telefona: tačan oblik, tekst ograničen, nema dodatnih polja (bilješke, pozvani, lokacija
 // i slično se ne prihvataju ni ne čuvaju). Vraća null za neispravan odgovor.
-export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: unknown; created?: unknown }): BridgeReply | null {
+export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: unknown; created?: unknown; reminders?: unknown }): BridgeReply | null {
   if (body.ok === false) {
     if (typeof body.error !== 'string' || body.error.length > MAX_TEXT) return null;
     return { ok: false, error: body.error };
@@ -109,6 +119,19 @@ export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: 
     if (typeof c.allDay !== 'boolean') return null;
     if (typeof c.calendar !== 'string' || c.calendar.length > MAX_TEXT) return null;
     return { ok: true, created: { title: c.title, start: c.start, end: c.end, allDay: c.allDay, calendar: c.calendar } };
+  }
+  if (body.reminders !== undefined) {
+    if (!Array.isArray(body.reminders) || body.reminders.length > MAX_REPLY_EVENTS) return null;
+    const reminders: BridgeReminder[] = [];
+    for (const raw of body.reminders) {
+      if (typeof raw !== 'object' || raw === null) return null;
+      const r = raw as Record<string, unknown>;
+      if (typeof r.title !== 'string' || r.title.length > MAX_TEXT) return null;
+      if (r.due !== null && (typeof r.due !== 'string' || r.due.length > 40)) return null;
+      if (typeof r.list !== 'string' || r.list.length > MAX_TEXT) return null;
+      reminders.push({ title: r.title, due: r.due as string | null, list: r.list });
+    }
+    return { ok: true, reminders };
   }
   if (!Array.isArray(body.events) || body.events.length > MAX_REPLY_EVENTS) return null;
   const events: BridgeEvent[] = [];

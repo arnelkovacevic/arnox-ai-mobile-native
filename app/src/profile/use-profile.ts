@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchAvatarDataUri, fetchProfile, type ServerProfile } from '@/api/profile';
 import { useI18n } from '@/i18n';
+import { serverLanguageApplies } from '@/i18n/device-language';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { subscribeProfile, getProfileVersion } from '@/profile/profile-store';
@@ -80,6 +81,8 @@ export function useProfile(): ProfileState {
   useEffect(() => {
     if (!profile || appliedLanguage.current === profile.language) return;
     appliedLanguage.current = profile.language;
+    // Bez ručnog izbora korisnika važi jezik telefona (vidi i18n); zadani jezik sa servera se ne primjenjuje.
+    if (!serverLanguageApplies(profile.languageChosen)) return;
     if (profile.language !== lang) setLanguage(profile.language as 'bs' | 'en' | 'it' | 'de');
   }, [profile, lang, setLanguage]);
 

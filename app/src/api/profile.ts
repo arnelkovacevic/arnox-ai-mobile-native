@@ -22,6 +22,8 @@ export interface ServerProfile {
   hasAvatar: boolean;
   // Jezik korisnika (bs, it, en, de), vezan za račun.
   language: 'bs' | 'it' | 'en' | 'de';
+  // Je li korisnik ručno izabrao jezik (ako nije, važi jezik telefona).
+  languageChosen: boolean;
 }
 
 const TIMEOUT_MS = 15000;
@@ -60,6 +62,7 @@ export async function fetchProfile(serverUrl: string, token: string): Promise<Se
     fullName: typeof u.full_name === 'string' ? u.full_name : null,
     nickname: typeof u.nickname === 'string' ? u.nickname : null,
     hasAvatar: u.has_avatar === true,
+    languageChosen: u.language_chosen === true,
     language: (['bs', 'it', 'en', 'de'] as const).includes(u.language as never) ? (u.language as ServerProfile['language']) : 'bs',
   };
 }

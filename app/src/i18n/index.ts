@@ -5,7 +5,9 @@ import bs from './locales/bs.json';
 import en from './locales/en.json';
 import it from './locales/it.json';
 import de from './locales/de.json';
-import { getLanguage, setLanguage as persistLanguage } from '@/storage/settings';
+import { getLocales } from 'expo-localization';
+import { getStoredLanguage, setLanguage as persistLanguage } from '@/storage/settings';
+import { languageFromDevice } from '@/i18n/device-language';
 
 export type Language = 'bs' | 'en' | 'it' | 'de';
 export const LANGUAGES: Language[] = ['bs', 'en', 'it', 'de'];
@@ -53,10 +55,12 @@ interface I18nApi {
 const I18nContext = createContext<I18nApi | null>(null);
 
 export function I18nProvider({ children }: { children: ReactNode }) {
+  // Prvo ručno izabran jezik (lokalno); ako ga nema, jezik telefona (iOS/Android/web).
+  // Jezik telefona se ne upisuje: prati telefon dok korisnik ne izabere ručno.
   const [lang, setLang] = useState<Language>(() => {
-    const stored = getLanguage();
-    setCurrentLanguage(stored);
-    return stored;
+    const next = getStoredLanguage() ?? languageFromDevice(getLocales()[0]?.languageCode);
+    setCurrentLanguage(next);
+    return next;
   });
 
   const value = useMemo<I18nApi>(

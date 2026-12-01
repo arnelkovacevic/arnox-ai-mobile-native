@@ -11,6 +11,9 @@ import { InputRow, Row, Section, SettingsHeader, useSettingsStyles } from '@/com
 import { useTheme } from '@/theme/theme';
 import { clearServerUrl, getModel, getServerUrl, setModel, setServerUrl } from '@/storage/settings';
 import { checkHealth } from '@/api/health';
+import { pingServer } from '@/api/ping';
+import { connectServer } from '@/startup/startup-flow';
+import { decodePairingCode } from '@/startup/pairing-code';
 
 export default function ServerSettings() {
   const router = useRouter();
@@ -22,15 +25,26 @@ export default function ServerSettings() {
   const local = useLocalStyles(colors);
 
   const [serverUrl, setServerUrlInput] = useState(getServerUrl() ?? '');
+  // Kod za povezivanje: kad je ispravan, popunjava adresu (sprema se tek nakon provjere /ping, kao i ručna adresa).
+  const [pairCode, setPairCode] = useState('');
+  const onPairCodeChange = (value: string) => {
+    setPairCode(value);
+    const decoded = decodePairingCode(value);
+    if (decoded.ok) setServerUrlInput(decoded.url);
+  };
   const [model, setModelInput] = useState(getModel());
   const [testing, setTesting] = useState(false);
 
+  // Promjena adrese se sprema samo nakon uspješne provjere (/ping). Ista adresa se ne provjerava ponovo.
   const save = async () => {
     const trimmedUrl = serverUrl.trim();
     if (trimmedUrl) {
-      if (!setServerUrl(trimmedUrl)) {
-        toast.show(t('settingsInvalidUrl'), 'error');
-        return;
+      if (trimmedUrl !== (getServerUrl() ?? '')) {
+        const result = await connectServer(trimmedUrl, { ping: (url) => pingServer(url), save: (url) => setServerUrl(url) });
+        if (!result.ok) {
+          toast.show(t(result.key), 'error');
+          return;
+        }
       }
     } else {
       clearServerUrl();
@@ -78,6 +92,12 @@ export default function ServerSettings() {
       <SettingsHeader title={t('navServerModel')} leftIcon="chevron-back" onLeft={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }} keyboardShouldPersistTaps="handled">
         <Section title={t('sectionServer')} footer={`${t('serverHint')}\n${t('testHint')}`}>
+          <InputRow
+            label={t('pairCodeLabel')}
+            value={pairCode}
+            onChangeText={onPairCodeChange}
+            placeholder={t('pairCodeExample')}
+          />
           <InputRow
             label={t('settingsServerUrl')}
             value={serverUrl}

@@ -37,11 +37,26 @@
       "expo-secure-store",
       "expo-sqlite",
       [
+        "expo-calendar",
+        {
+          "calendarPermission": "Aplikacija čita i piše događaje u kalendaru na telefonu, na tvoj zahtjev.",
+          "remindersPermission": "Aplikacija čita i piše podsjetnike (Promemoria), na tvoj zahtjev."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Arnox koristi kameru za skeniranje QR koda za povezivanje sa serverom.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Aplikacija koristi fotografije za profilnu sliku."
         }
-      ]
+      ],
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true

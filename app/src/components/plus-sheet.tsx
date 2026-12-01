@@ -12,6 +12,7 @@ import type { WebMode } from '@/db/conversations';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { getCalendarState } from '@/api/calendar';
+import { getRemindersState } from '@/api/reminders';
 import { calendarSummaryKey } from '@/calendar/summary';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { useTheme } from '@/theme/theme';
@@ -126,6 +127,7 @@ export function PlusSheet({
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   // Stanje kalendarskog konektora (sa servera), učitava se kad se otvori lista konektora.
   const [calSummary, setCalSummary] = useState<TKey | null>(null);
+  const [remSummary, setRemSummary] = useState<TKey | null>(null);
   const router = useRouter();
   useEffect(() => {
     if (!connectorsOpen || Platform.OS === 'web') return;
@@ -136,6 +138,12 @@ export function PlusSheet({
       try {
         const st = await getCalendarState(url, token);
         setCalSummary(calendarSummaryKey(st.settings.read_mode, st.settings.write_mode));
+      } catch {
+        // Bez veze ostaje zadnji prikaz.
+      }
+      try {
+        const rem = await getRemindersState(url, token);
+        setRemSummary(calendarSummaryKey(rem.read_mode, rem.write_mode));
       } catch {
         // Bez veze ostaje zadnji prikaz.
       }
@@ -284,20 +292,34 @@ export function PlusSheet({
           />
         )}
         {connectorsOpen && Platform.OS !== 'web' ? (
-          // Trenutno samo kalendar. Klik otvara njegove postavke.
-          <Line
-            indent
-            last
-            icon="calendar-outline"
-            label={t('connCalendar')}
-            value={calSummary ? t(calSummary) : undefined}
-            onPress={() => {
-              onClose();
-              router.push('/settings/calendar');
-            }}
-            styles={styles}
-            colors={colors}
-          />
+          // Kalendar i podsjetnici. Klik otvara postavke tog konektora.
+          <>
+            <Line
+              indent
+              icon="calendar-outline"
+              label={t('connCalendar')}
+              value={calSummary ? t(calSummary) : undefined}
+              onPress={() => {
+                onClose();
+                router.push('/settings/calendar');
+              }}
+              styles={styles}
+              colors={colors}
+            />
+            <Line
+              indent
+              last
+              icon="alarm-outline"
+              label={t('connReminders')}
+              value={remSummary ? t(remSummary) : undefined}
+              onPress={() => {
+                onClose();
+                router.push('/settings/reminders');
+              }}
+              styles={styles}
+              colors={colors}
+            />
+          </>
         ) : null}
         <Line icon="document-text-outline" label={t('plusSkills')} value={comingSoon} chevron disabled last styles={styles} colors={colors} />
       </Group>

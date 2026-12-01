@@ -27,6 +27,8 @@ export interface ServerConfig {
   attachmentsDbPath: string;
   // Baza računa i sesija (SQLite). Relativno na radni folder servera; data/ je u .gitignore.
   accountsDbPath: string;
+  // Javna adresa servera za ARX kod (npr. http://203.0.113.10:8787). Samo adresa, bez tajni. null = nije postavljena.
+  publicServerUrl: string | null;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -86,10 +88,27 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     .filter((s) => s.length > 0)
     .map(validateOrigin);
 
+  // Javna adresa za kod za povezivanje: samo http(s) adresa bez putanje, upita i fragmenta.
+  const publicRaw = (env.PUBLIC_SERVER_URL ?? '').trim();
+  let publicServerUrl: string | null = null;
+  if (publicRaw) {
+    let parsed: URL;
+    try {
+      parsed = new URL(publicRaw);
+    } catch {
+      throw new Error('PUBLIC_SERVER_URL nije ispravna adresa (npr. http://203.0.113.10:8787).');
+    }
+    if (!/^https?:$/.test(parsed.protocol) || parsed.search !== '' || parsed.hash !== '' || (parsed.pathname !== '/' && parsed.pathname !== '')) {
+      throw new Error('PUBLIC_SERVER_URL mora biti http(s) adresa bez putanje, upita i fragmenta.');
+    }
+    publicServerUrl = `${parsed.protocol}//${parsed.host}`;
+  }
+
   return {
     host,
     port,
     token,
+    publicServerUrl,
     corsOrigins,
     rateLimitPerMinute: parsePositiveInt(env.RATE_LIMIT_PER_MINUTE, 60, 'RATE_LIMIT_PER_MINUTE'),
     maxBodyBytes: parsePositiveInt(env.MAX_BODY_BYTES, 16384, 'MAX_BODY_BYTES'),

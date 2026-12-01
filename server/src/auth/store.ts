@@ -149,6 +149,28 @@ CREATE TABLE calendar_selection (
 );
 `,
   },
+  {
+    // Konektor Podsjetnici: samo postavke (dozvole i lista za pisanje). Naslovi i lista ostaju na telefonu.
+    // Vraćanje (ručno, ako treba): DROP TABLE reminder_settings; i PRAGMA user_version = 9.
+    version: 10,
+    sql: `
+CREATE TABLE reminder_settings (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  read_mode TEXT NOT NULL DEFAULT 'always' CHECK (read_mode IN ('never', 'ask', 'always')),
+  write_mode TEXT NOT NULL DEFAULT 'ask' CHECK (write_mode IN ('never', 'ask', 'always')),
+  write_list TEXT,
+  updated_at INTEGER NOT NULL
+);
+`,
+  },
+  {
+    // Je li jezik korisnik ručno izabrao (PATCH profila). Bez toga važi jezik telefona, a zadani "bs" ne prebacuje aplikaciju.
+    // Vraćanje (ručno, ako treba): ALTER TABLE users DROP COLUMN language_chosen; i PRAGMA user_version = 10.
+    version: 11,
+    sql: `
+ALTER TABLE users ADD COLUMN language_chosen INTEGER NOT NULL DEFAULT 0 CHECK (language_chosen IN (0, 1));
+`,
+  },
 ];
 
 export interface UserRow {
@@ -210,18 +232,26 @@ export class AccountStore {
   }
 
   // Profil korisnika (ime, nadimak, ima li sliku). Slika se ne vraća ovdje (vidi getAvatar).
-  profileOf(userId: number): { full_name: string | null; nickname: string | null; has_avatar: boolean; language: string } | undefined {
+  profileOf(
+    userId: number
+  ): { full_name: string | null; nickname: string | null; has_avatar: boolean; language: string; language_chosen: boolean } | undefined {
     const row = this.db
-      .prepare('SELECT full_name, nickname, language, avatar IS NOT NULL AS has_avatar FROM users WHERE id = ?')
-      .get(userId) as { full_name: string | null; nickname: string | null; language: string; has_avatar: number } | undefined;
+      .prepare('SELECT full_name, nickname, language, language_chosen, avatar IS NOT NULL AS has_avatar FROM users WHERE id = ?')
+      .get(userId) as { full_name: string | null; nickname: string | null; language: string; language_chosen: number; has_avatar: number } | undefined;
     return row
-      ? { full_name: row.full_name, nickname: row.nickname, has_avatar: Number(row.has_avatar) === 1, language: row.language }
+      ? {
+          full_name: row.full_name,
+          nickname: row.nickname,
+          has_avatar: Number(row.has_avatar) === 1,
+          language: row.language,
+          language_chosen: Number(row.language_chosen) === 1,
+        }
       : undefined;
   }
 
-  // Jezik korisnika (bs, it, en, de).
-  setLanguage(userId: number, language: string): void {
-    this.db.prepare('UPDATE users SET language = ? WHERE id = ?').run(language, userId);
+  // Jezik korisnika (bs, it, en, de). `chosen` = korisnik je ručno izabrao jezik (PATCH profila); kreiranje ga ne postavlja.
+  setLanguage(userId: number, language: string, chosen: boolean = true): void {
+    this.db.prepare('UPDATE users SET language = ?, language_chosen = ? WHERE id = ?').run(language, chosen ? 1 : 0, userId);
   }
 
   // Ažuriranje imena i nadimka. Undefined = ne mijenja se; null ili prazno = briše se.

@@ -8,6 +8,7 @@ import { useI18n, type TKey } from '@/i18n';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { getCalendarState } from '@/api/calendar';
+import { getRemindersState } from '@/api/reminders';
 import { calendarSummaryKey } from '@/calendar/summary';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
 
@@ -19,6 +20,7 @@ export default function PersonalizeSettings() {
 
   // Sažetak postavki kalendara (čitanje i pisanje), sa servera. Na webu se ne prikazuje.
   const [calSummary, setCalSummary] = useState<TKey>('calSummaryOff');
+  const [remSummary, setRemSummary] = useState<TKey>('calSummaryOff');
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const id = setTimeout(() => {
@@ -29,6 +31,12 @@ export default function PersonalizeSettings() {
         try {
           const st = await getCalendarState(url, token);
           setCalSummary(calendarSummaryKey(st.settings.read_mode, st.settings.write_mode));
+        } catch {
+          // Bez veze ostaje zadnji prikaz.
+        }
+        try {
+          const rem = await getRemindersState(url, token);
+          setRemSummary(calendarSummaryKey(rem.read_mode, rem.write_mode));
         } catch {
           // Bez veze ostaje zadnji prikaz.
         }
@@ -58,7 +66,7 @@ export default function PersonalizeSettings() {
         {Platform.OS !== 'web' ? (
           <Section title={t('connDeviceTitle')}>
             <Row label={t('connCalendar')} icon="calendar-outline" value={t(calSummary)} chevron onPress={() => router.push('/settings/calendar')} />
-            <Row label={t('connReminders')} icon="alarm-outline" value={t('connectSoon')} disabled last />
+            <Row label={t('connReminders')} icon="alarm-outline" value={t(remSummary)} chevron onPress={() => router.push('/settings/reminders')} last />
           </Section>
         ) : null}
 

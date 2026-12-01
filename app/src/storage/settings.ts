@@ -5,7 +5,7 @@
 // Čitanje je sinhrono iz memorijskog keša koji se učita pri otvaranju baze (loadSettings).
 // Upis ažurira keš odmah i perzistira u bazu u pozadini (flushSettings čeka upise).
 import { normalizeHex } from '@/theme/bubbles';
-import { normalizeServerUrl } from './backend';
+import { parseServerAddress } from './backend';
 
 const KEY_SERVER_URL = 'server.url';
 const KEY_MODEL = 'chat.model';
@@ -18,9 +18,10 @@ const KEY_NICKNAME = 'nickname';
 const SUPPORTED_LANGUAGES = ['bs', 'en', 'it', 'de'] as const;
 type StoredLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 
-export function getLanguage(): StoredLanguage {
+// Jezik koji je korisnik ručno izabrao (spremljen lokalno). Null ako nikad nije izabran: tada važi jezik telefona.
+export function getStoredLanguage(): StoredLanguage | null {
   const raw = cache.get(KEY_LANGUAGE);
-  return (SUPPORTED_LANGUAGES as readonly string[]).includes(raw ?? '') ? (raw as StoredLanguage) : 'bs';
+  return (SUPPORTED_LANGUAGES as readonly string[]).includes(raw ?? '') ? (raw as StoredLanguage) : null;
 }
 
 export function setLanguage(lang: StoredLanguage): void {
@@ -86,10 +87,10 @@ export function getServerUrl(): string | null {
 
 // Vraća false ako adresa nije ispravna (i ne sprema je).
 export function setServerUrl(raw: string): boolean {
-  const normalized = normalizeServerUrl(raw);
-  if (!normalized) return false;
-  cache.set(KEY_SERVER_URL, normalized);
-  persist(KEY_SERVER_URL, normalized);
+  const parsed = parseServerAddress(raw);
+  if (!parsed.ok) return false;
+  cache.set(KEY_SERVER_URL, parsed.url);
+  persist(KEY_SERVER_URL, parsed.url);
   return true;
 }
 

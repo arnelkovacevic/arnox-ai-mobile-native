@@ -20,7 +20,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Type, type Palette } from '@/constants/tokens';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 import { AuthApiError } from '@/api/auth';
 import { signIn } from '@/auth/session-flow';
@@ -32,6 +32,9 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  // Poruka o nedostupnom serveru (kad je prijava otvorena zbog greške mreže), i dugme za promjenu adrese.
+  serverIssue?: TKey | null;
+  onChangeServer?: () => void;
 }
 
 // Staklено okruglo dugme (blur pozadina, tanka ivica), za X i strelicu nazad.
@@ -46,7 +49,7 @@ function GlassButton({ icon, label, onPress }: { icon: React.ComponentProps<type
   );
 }
 
-export function LoginSheet({ visible, onClose, onSuccess }: Props) {
+export function LoginSheet({ visible, onClose, onSuccess, serverIssue = null, onChangeServer }: Props) {
   const { colors, scheme } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -55,7 +58,9 @@ export function LoginSheet({ visible, onClose, onSuccess }: Props) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(serverIssue ? t(serverIssue) : null);
+  // Greška mreže ili isteka vremena: nudi promjenu adrese servera.
+  const [serverDown, setServerDown] = useState(serverIssue !== null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [dragY] = useState(() => new Animated.Value(0));
 
@@ -132,6 +137,7 @@ export function LoginSheet({ visible, onClose, onSuccess }: Props) {
       onSuccess();
     } catch (err) {
       const code = err instanceof AuthApiError ? err.code : 'server';
+      if (code === 'network' || code === 'timeout') setServerDown(true);
       setError(t(authErrorKey(code)));
     } finally {
       setBusy(false);
@@ -168,6 +174,11 @@ export function LoginSheet({ visible, onClose, onSuccess }: Props) {
             </View>
 
             {error ? <Text style={styles.error}>{error}</Text> : null}
+            {serverDown && onChangeServer ? (
+              <Pressable onPress={onChangeServer} accessibilityRole="button">
+                <Text style={styles.error}>{t('srvChange')}</Text>
+              </Pressable>
+            ) : null}
 
             {step === 1 ? (
               <View style={styles.body}>

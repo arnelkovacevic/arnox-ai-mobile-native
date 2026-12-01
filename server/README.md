@@ -65,3 +65,10 @@ Tada aplikacija koristi `https://<ime-maca>.<tailnet>.ts.net` kao adresu servera
 Napomena: kad ide preko `tailscale serve`, IP koji server vidi je loopback. Rate limit je tada zajednički za sve klijente koji dolaze preko te veze.
 
 Tunel (`--tunnel`, ngrok i slični) se ne koristi: prolazi kroz treće servise.
+
+## Kod za povezivanje (ARX)
+
+Admin u aplikaciji vidi kod `ARX-…` koji sadrži samo adresu servera iz `PUBLIC_SERVER_URL` u `.env`
+(npr. `PUBLIC_SERVER_URL=http://203.0.113.10:8787`). Nakon izmjene `.env` treba ponovo pokrenuti server.
+
+Kod pomaže samo ako je telefon u istoj Tailscale mreži. Ukućani moraju dobiti pozivnicu za tailnet iz admin konzole Tailscalea.

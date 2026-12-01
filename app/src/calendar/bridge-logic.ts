@@ -37,7 +37,18 @@ export interface SafeEvent {
   calendar: string;
 }
 
-export type BridgeAnswer = { ok: true; events: SafeEvent[] } | { ok: true; created: SafeEvent } | { ok: false; error: string };
+// Podsjetnik bez bilješki i bez ostalih polja: naslov, rok (ili null) i naziv liste.
+export interface SafeReminder {
+  title: string;
+  due: string | null;
+  list: string;
+}
+
+export type BridgeAnswer =
+  | { ok: true; events: SafeEvent[] }
+  | { ok: true; reminders: SafeReminder[] }
+  | { ok: true; created: SafeEvent }
+  | { ok: false; error: string };
 
 // Kalendar je isključen ako je u listi isključenih (nalog i naziv se poklapaju).
 export function isExcluded(cal: PhoneCalendar, exclude: ExcludeItem[]): boolean {

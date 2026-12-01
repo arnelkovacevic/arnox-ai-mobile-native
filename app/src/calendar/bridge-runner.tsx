@@ -8,12 +8,19 @@ import { loadToken } from '@/storage/token';
 import { getCalendarState } from '@/api/calendar';
 import { pollBridgeRequests, postBridgeAnswer, type BridgeRequestIn } from '@/api/calendar-bridge';
 import { answerCreateEvent, answerListEvents, type ExcludeItem, type ReadMode } from '@/calendar/bridge-logic';
+import { answerCreateReminder, answerListReminders } from '@/calendar/reminders-logic';
+import { createReminderOnPhone, fetchReminders, listReminderLists } from '@/calendar/reminders-native';
+import { getRemindersState } from '@/api/reminders';
 import { listCalendars as listPhoneCalendars } from '@/calendar/native';
 
 const RETRY_MS = 5000;
 
 // Stvarna čitanja s telefona za jedan zahtjev. Postavke se čitaju sa servera pri svakom zahtjevu.
 async function handleOne(req: BridgeRequestIn, url: string, token: string): Promise<void> {
+  if (req.op === 'list_reminders' || req.op === 'create_reminder') {
+    await handleReminder(req, url, token);
+    return;
+  }
   const state = await getCalendarState(url, token);
   if (req.op === 'create_event') {
     const createAnswer = await answerCreateEvent(req.params, {
@@ -48,6 +55,28 @@ async function handleOne(req: BridgeRequestIn, url: string, token: string): Prom
         allDay: e.allDay,
         calendarId: e.calendarId,
       })),
+  });
+  await postBridgeAnswer(url, token, req.id, answer);
+}
+
+// Podsjetnici: postavke se čitaju sa servera pri svakom zahtjevu, kao kod kalendara.
+async function handleReminder(req: BridgeRequestIn, url: string, token: string): Promise<void> {
+  const settings = await getRemindersState(url, token);
+  const lists = async () =>
+    (await listReminderLists()).map((c) => ({ id: c.id, title: c.title, sourceName: c.sourceName, allowsModifications: c.allowsModifications }));
+  if (req.op === 'create_reminder') {
+    const answer = await answerCreateReminder(req.params, {
+      writeMode: async () => settings.write_mode as ReadMode,
+      lists,
+      createReminder: createReminderOnPhone,
+    });
+    await postBridgeAnswer(url, token, req.id, answer);
+    return;
+  }
+  const answer = await answerListReminders(req.params, {
+    readMode: async () => settings.read_mode as ReadMode,
+    lists,
+    fetch: fetchReminders,
   });
   await postBridgeAnswer(url, token, req.id, answer);
 }

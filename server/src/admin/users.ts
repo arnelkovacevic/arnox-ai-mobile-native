@@ -105,7 +105,8 @@ export async function createUserByAdmin(
   const hash = await hashPassword(input.password);
   const id = store.createUser(email, hash, input.role === 'admin', now);
   store.updateProfile(id, { fullName: name.value });
-  store.setLanguage(id, language);
+  // Kreiranje ne znači ručni izbor korisnika: jezik telefona ostaje važeći dok korisnik ne promijeni jezik.
+  store.setLanguage(id, language, false);
   log(`ADMIN user_created admin=${adminId} user=${id}`);
   const row = store.findUserById(id);
   if (!row) return { kind: 'invalid', field: 'email', reason: 'format' };

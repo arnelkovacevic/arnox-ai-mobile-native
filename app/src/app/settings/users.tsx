@@ -9,6 +9,7 @@ import { useDialog, useToast } from '@/components/overlays';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Row, Section, SettingsHeader, RoundHeaderButton, ToggleRow, useSettingsStyles } from '@/components/settings-ui';
 import { AuthField, PasswordField } from '@/components/auth-field';
+import { PairingCodeSheet } from '@/components/pairing-code-sheet';
 import { useTheme } from '@/theme/theme';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
@@ -99,6 +100,9 @@ export default function UsersScreen() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<AdminUser | null>(null);
+  // Sheet s kodom za povezivanje (admin).
+  const [pairOpen, setPairOpen] = useState(false);
+  const [pairKey, setPairKey] = useState(0);
   const [creating, setCreating] = useState(false);
 
   // Nova forma korisnika. Lozinka se čuva samo dok je modal otvoren (resetuje se pri zatvaranju).
@@ -244,7 +248,14 @@ export default function UsersScreen() {
             />
           ))}
         </Section>
+
+        {/* Kod za povezivanje: samo adresa servera (vidi components/pairing-code-sheet). */}
+        <Section footer={t('pairDisclaimer')}>
+          <Row label={t('pairAdminRow')} value={t('pairSheetTitle')} chevron onPress={() => { setPairKey((k) => k + 1); setPairOpen(true); }} last />
+        </Section>
       </ScrollView>
+
+      <PairingCodeSheet key={pairKey} visible={pairOpen} onClose={() => setPairOpen(false)} />
 
       {/* Detalji korisnika: uloga i prekidač za onemogućavanje. Za vlastiti račun sve je onemogućeno. */}
       {selected ? (

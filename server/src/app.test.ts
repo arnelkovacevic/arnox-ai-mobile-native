@@ -232,3 +232,21 @@ test('Ollama klijent odbija adresu koja nije loopback', () => {
   assert.throws(() => createOllamaClient('http://192.168.1.10:11434'), /loopback/);
   assert.throws(() => createOllamaClient('https://example.com'), /loopback/);
 });
+
+test('/ping je javan i vraća samo identitet servera i verziju', async () => {
+  await start(config());
+  try {
+    // Bez tokena: aplikacija to koristi prije prijave.
+    const res = await fetch(base + '/ping');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(body).sort(), ['app', 'version']);
+    assert.equal(body.app, 'arnox');
+    assert.equal(typeof body.version, 'string');
+    // Ostale rute i dalje traže sesiju.
+    assert.equal((await fetch(base + '/models')).status, 401);
+  } finally {
+    await stop();
+  }
+});

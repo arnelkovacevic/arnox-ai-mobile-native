@@ -10,6 +10,8 @@ import { createAttachmentReadTools } from './attachments/read-tools.js';
 import { CalendarBridge } from './calendar/bridge.js';
 import { CalendarStore } from './calendar/settings.js';
 import { createCalendarTools } from './calendar/tools.js';
+import { ReminderStore } from './reminders/settings.js';
+import { createReminderTools } from './reminders/tools.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import { duckDuckGo } from './tools/search.js';
@@ -50,6 +52,7 @@ const accounts = new AccountStore(config.accountsDbPath);
 // Kalendar: most prema telefonu (događaji se ne spremaju). Alati se prave po korisniku i po dozvoli iz postavki.
 const calendarBridge = new CalendarBridge();
 const calendarStore = new CalendarStore(accounts.database());
+const reminderStore = new ReminderStore(accounts.database());
 
 const app = createApp({
   config,
@@ -66,6 +69,7 @@ const app = createApp({
     createSearchAttachmentTool(attachments, userId, attachmentIds, (line) => console.log(line)),
     ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
     ...calendarToolsFor(userId),
+    ...remindersToolsFor(userId),
   ],
   calendarBridge,
 });
@@ -88,6 +92,20 @@ function calendarToolsFor(userId: number) {
     writeMode: settings.write_mode,
     writeTarget,
     exclude,
+    log: (line) => console.log(line),
+  });
+}
+
+// Konektor Podsjetnici: postavke čitanja i pisanja i lista za pisanje (zadano: lista na telefonu).
+function remindersToolsFor(userId: number) {
+  const settings = reminderStore.get(userId);
+  if (settings.read_mode === 'never' && settings.write_mode === 'never') return [];
+  return createReminderTools({
+    userId,
+    bridge: calendarBridge,
+    mode: settings.read_mode === 'never' ? undefined : settings.read_mode,
+    writeMode: settings.write_mode,
+    writeTarget: settings.write_list !== null ? { list_name: settings.write_list } : null,
     log: (line) => console.log(line),
   });
 }
