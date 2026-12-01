@@ -1,13 +1,13 @@
-// Traka priloga iznad unosa: ime, veličina, stranice ili redovi, i brisanje (uz potvrdu u chat-screen).
-// Dok se prilog obrađuje, prikazuje se spinner. Ako model ne vidi prilog, kaže se zašto.
+// Traka priloga iznad unosa: kartice priloga koji čekaju slanje (kao na slici 23), sa dugmetom za uklanjanje
+// (uz potvrdu u chat-screen). Dok se prilog obrađuje, prikazuje se kartica sa spinnerom.
+// Kad se poruka pošalje, prilozi se prikazuju uz poruku, pa traka ostaje prazna.
 import { useMemo } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Radius, Type, type Palette } from '@/constants/tokens';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AttachmentCard } from '@/components/attachment-card';
+import { Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 import type { AttachmentRow } from '@/db/conversations';
-import { formatBytes, unitsLabel } from '@/chat/attachments-state';
 
 interface Props {
   items: AttachmentRow[];
@@ -26,28 +26,14 @@ export function AttachmentStrip({ items, attaching, modelCannotSee, onRemove }: 
     <View style={styles.wrap}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
         {attaching ? (
-          <View style={styles.chip}>
+          <View style={[styles.uploading, { backgroundColor: colors.surfaceHigh }]}>
             <ActivityIndicator size="small" color={colors.textSecondary} />
             <Text style={styles.meta}>{t('attachUploading')}</Text>
           </View>
         ) : null}
-        {items.map((a) => {
-          const units = unitsLabel(a.kind, a.units);
-          return (
-            <View key={a.id} style={styles.chip}>
-              <Ionicons name="document-text-outline" size={16} color={colors.icon} />
-              <View style={styles.text}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {a.name}
-                </Text>
-                <Text style={styles.meta}>{`${formatBytes(a.size)} · ${t(units.key, { count: String(units.count) })}`}</Text>
-              </View>
-              <Pressable onPress={() => onRemove(a)} hitSlop={8} accessibilityLabel={a.name}>
-                <Ionicons name="close" size={16} color={colors.textSecondary} />
-              </Pressable>
-            </View>
-          );
-        })}
+        {items.map((a) => (
+          <AttachmentCard key={a.id} name={a.name} kind={a.kind} onRemove={() => onRemove(a)} />
+        ))}
       </ScrollView>
       {modelCannotSee && items.length > 0 ? <Text style={styles.note}>{t('attachToolOff')}</Text> : null}
     </View>
@@ -63,29 +49,22 @@ function makeStyles(c: Palette) {
     },
     row: {
       gap: 8,
-      paddingVertical: 2,
-    },
-    chip: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      maxWidth: 260,
-      paddingHorizontal: 10,
       paddingVertical: 6,
-      borderRadius: Radius.pill,
-      backgroundColor: c.surfaceHigh,
+      paddingHorizontal: 4,
     },
-    text: {
-      flexShrink: 1,
-    },
-    name: {
-      color: c.text,
-      fontSize: Type.small,
-      fontWeight: '600',
+    uploading: {
+      width: 124,
+      minHeight: 96,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      padding: 12,
     },
     meta: {
       color: c.textSecondary,
       fontSize: 12,
+      textAlign: 'center',
     },
     note: {
       color: c.textSecondary,

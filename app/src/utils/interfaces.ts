@@ -14,6 +14,8 @@ export interface Message {
   tools?: ToolView[];
   // Tekst razmišljanja modela (u memoriji za ovu sesiju).
   reasoning?: string;
+  // Prilozi poslani uz ovu poruku (korisnička poruka).
+  attachments?: import('@/db/conversations').AttachmentRow[];
   // Izvori pretrage na webu za poruku modela.
   sources?: import('@/db/conversations').SourceRow[];
 }

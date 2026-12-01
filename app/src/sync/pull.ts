@@ -6,6 +6,8 @@ import {
   getConversationIdByUuid,
   getLastSyncAt,
   insertSyncedConversation,
+  applyRemoteAttachments,
+  getMessageIdByUuid,
   insertSyncedMessage,
   setLastSyncAt,
   updateSyncedConversation,
@@ -27,6 +29,11 @@ async function applyMessages(db: DbQuery, ctx: SyncContext, convId: number, uuid
   for (const m of messages) {
     if (m.role === 'system') continue;
     await insertSyncedMessage(db, convId, m.id, m.role === 'assistant' ? 'bot' : 'user', m.content, m.created_at, m.meta as never);
+    // Prilozi uz poruku (bez teksta): veza se dopunjuje, postojeći lokalni zapisi ostaju.
+    const localId = await getMessageIdByUuid(db, m.id);
+    if (localId !== null && m.attachments && m.attachments.length > 0) {
+      await applyRemoteAttachments(db, convId, localId, m.attachments);
+    }
   }
 }
 

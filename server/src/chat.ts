@@ -21,6 +21,8 @@ export interface ChatBody {
   enabledTools?: string[];
   // Id-jevi priloga razgovora (samo ako je alat search_attachment uključen).
   attachments?: number[];
+  // Prilozi uz korisničku poruku (veza na serveru, najviše 5).
+  attachmentIds?: number[];
   // Upis razgovora na serveru (faza 2). Sva tri su UUID v4; sva tri ili nijedno.
   conversationId?: string;
   userMessageId?: string;
@@ -40,6 +42,7 @@ const ALLOWED_TOP_KEYS = new Set([
   'tools',
   'enabledTools',
   'attachments',
+  'attachment_ids',
   'conversation_id',
   'user_message_id',
   'assistant_message_id',
@@ -154,6 +157,17 @@ export function validateChatBody(raw: unknown): ValidationResult {
     attachments = [...new Set(list as number[])];
   }
 
+  // attachment_ids: prilozi uz poruku (najviše 5). Server ih veže za korisničku poruku.
+  let attachmentIds: number[] | undefined;
+  if (body.attachment_ids !== undefined) {
+    const list = body.attachment_ids;
+    if (!Array.isArray(list) || list.length > 5) return fail('attachment_ids', 'Polje attachment_ids mora biti niz od najviše 5 brojeva.');
+    for (const id of list) {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return fail('attachment_ids', 'Id priloga mora biti pozitivan cijeli broj.');
+    }
+    attachmentIds = [...new Set(list as number[])];
+  }
+
   // Upis na serveru: ako je jedan ID poslan, moraju sva tri, i svi moraju biti UUID v4.
   const ids = [body.conversation_id, body.user_message_id, body.assistant_message_id];
   const sent = ids.filter((v) => v !== undefined).length;
@@ -172,7 +186,7 @@ export function validateChatBody(raw: unknown): ValidationResult {
 
   return {
     ok: true,
-    value: { model, messages: cleaned, options, think, tools, enabledTools, attachments, conversationId, userMessageId, assistantMessageId },
+    value: { model, messages: cleaned, options, think, tools, enabledTools, attachments, attachmentIds, conversationId, userMessageId, assistantMessageId },
   };
 }
 

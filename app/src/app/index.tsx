@@ -30,9 +30,12 @@ export default function IntroScreen() {
       return;
     }
     setChecking(true);
+    // Spinner ostaje dok se ne uđe u aplikaciju (ekran se zamijeni), pa se ne vraća tekst "Počni" u međuvremenu.
+    let navigating = false;
     try {
       const account = await restoreSession();
       if (account) {
+        navigating = true;
         router.replace('/new');
         return;
       }
@@ -42,13 +45,13 @@ export default function IntroScreen() {
       const code = err instanceof AuthApiError ? err.code : 'server';
       toast.show(t(authErrorKey(code)), 'error');
     } finally {
-      setChecking(false);
+      if (!navigating) setChecking(false);
     }
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AnimatedIntro onStart={start} />
+      <AnimatedIntro onStart={start} busy={checking} />
       <LoginSheet key={loginKey} visible={loginOpen} onClose={() => setLoginOpen(false)} onSuccess={() => router.replace('/new')} />
     </View>
   );

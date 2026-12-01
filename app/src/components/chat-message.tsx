@@ -11,6 +11,7 @@ import { ToolCard } from '@/components/tool-card';
 import { ThinkingBlock } from '@/components/thinking-block';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { SourceIcon } from '@/components/source-icon';
+import { AttachmentCard } from '@/components/attachment-card';
 import { badgeSpeed } from '@/chat/metrics';
 import { useI18n } from '@/i18n';
 
@@ -37,10 +38,18 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   if (message.role === 'user') {
     return (
       <Pressable style={styles.userRow} onLongPress={() => onLongPress?.(message)} delayLongPress={350}>
-        <View style={styles.userBubble}>
-          <Text selectable style={styles.userText}>
-            {message.content}
-          </Text>
+        <View style={styles.userColumn}>
+          {/* Prilozi poslani uz poruku: kartice iznad teksta, kao na slici 24. */}
+          {message.attachments?.map((a) => (
+            <AttachmentCard key={a.id} name={a.name} kind={a.kind} />
+          ))}
+          {message.content ? (
+            <View style={styles.userBubble}>
+              <Text selectable style={styles.userText}>
+                {message.content}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </Pressable>
     );
@@ -146,8 +155,14 @@ function makeStyles(c: Palette) {
       paddingHorizontal: 16,
       marginVertical: 6,
     },
+    // Balon poslane poruke je uži: nešto preko polovine širine ekrana (kao na slici 24).
+    userColumn: {
+      maxWidth: '64%',
+      alignItems: 'flex-end',
+      gap: 6,
+    },
     userBubble: {
-      maxWidth: '82%',
+      maxWidth: '100%',
       backgroundColor: c.bubble,
       borderRadius: Radius.card,
       paddingHorizontal: 16,

@@ -1,7 +1,8 @@
 // Razgovori na serveru: izmjena (PUT, idempotentno) i brisanje (DELETE). Zahtjevi idu samo na adresu servera.
 import { normalizeServerUrl } from '@/storage/backend';
 
-export type HistoryErrorCode = 'bad-url' | 'network' | 'timeout' | 'unauthorized' | 'server';
+// not_found: server kaže da razgovor ne postoji ili nije tuđi/vlastiti. Stavka se briše iz reda, ne ponavlja se.
+export type HistoryErrorCode = 'bad-url' | 'network' | 'timeout' | 'unauthorized' | 'server' | 'not_found';
 
 export class HistoryApiError extends Error {
   constructor(public readonly code: HistoryErrorCode) {
@@ -48,6 +49,7 @@ export async function putConversation(rawUrl: string, token: string, uuid: strin
     body: JSON.stringify(body),
   });
   if (res.status === 401) throw new HistoryApiError('unauthorized');
+  if (res.status === 404) throw new HistoryApiError('not_found');
   if (!res.ok) throw new HistoryApiError('server');
 }
 
@@ -86,6 +88,14 @@ export async function getChanges(rawUrl: string, token: string, since: number): 
   return (await res.json()) as ChangesPage;
 }
 
+export interface RemoteAttachment {
+  id: number;
+  name: string;
+  kind: 'pdf' | 'csv' | 'xlsx';
+  size: number;
+  status: string;
+}
+
 export interface RemoteMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -93,6 +103,8 @@ export interface RemoteMessage {
   status: string;
   created_at: number;
   meta: Record<string, unknown> | null;
+  // Prilozi uz poruku (samo meta podaci, bez teksta).
+  attachments?: RemoteAttachment[];
 }
 
 // Poruke razgovora sa servera (najviše 200, po vremenu).
@@ -112,7 +124,7 @@ export async function postMessages(
   rawUrl: string,
   token: string,
   uuid: string,
-  messages: { id: string; role: string; content: string; status: string; model: string | null; meta: object | null; created_at: number }[]
+  messages: { id: string; role: string; content: string; status: string; model: string | null; meta: object | null; created_at: number; attachment_ids?: number[] }[]
 ): Promise<void> {
   const res = await call(`${baseOf(rawUrl)}/conversations/${uuid}/messages`, {
     method: 'POST',
@@ -120,6 +132,7 @@ export async function postMessages(
     body: JSON.stringify({ messages }),
   });
   if (res.status === 401) throw new HistoryApiError('unauthorized');
+  if (res.status === 404) throw new HistoryApiError('not_found');
   if (!res.ok) throw new HistoryApiError('server');
 }
 

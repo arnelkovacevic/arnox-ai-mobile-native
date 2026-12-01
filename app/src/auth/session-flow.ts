@@ -1,3 +1,4 @@
+import { clearProfileCache } from '@/profile/use-profile';
 // Tok prijave i odjave za aplikaciju: povezuje API, sigurno spremište sesije i podatke o računu.
 // Lozinka se koristi samo za jedan zahtjev i nikad se ne čuva.
 import { getServerUrl } from '@/storage/settings';
@@ -42,6 +43,8 @@ export async function signOut(): Promise<void> {
       // Server nije dostupan: lokalna sesija se svejedno briše.
     }
   }
+  // Odjava briše i profil iz memorije (slika je vezana za račun).
+  clearProfileCache();
   await clearLocal();
 }
 

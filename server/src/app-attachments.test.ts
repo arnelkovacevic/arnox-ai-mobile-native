@@ -10,6 +10,8 @@ import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
 import { AttachmentStore } from './attachments/store.js';
 import { createSearchAttachmentTool } from './attachments/search-tool.js';
+import { createAttachmentReadTools } from './attachments/read-tools.js';
+import { buildXlsx } from './test/xlsx-builder.js';
 import { ATTACHMENT_NOTE } from './attachments/note.js';
 import { defaultTools } from './tools/registry.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
@@ -33,7 +35,11 @@ before(async () => {
     log: () => {},
     heartbeatMs: 60_000,
     attachments: store,
-    toolsFor: ({ attachmentIds }) => [...defaultTools, createSearchAttachmentTool(store, attachmentIds, () => {})],
+    toolsFor: ({ attachmentIds, userId }) => [
+      ...defaultTools,
+      createSearchAttachmentTool(store, userId, attachmentIds, () => {}),
+      ...createAttachmentReadTools(store, userId, () => {}),
+    ],
   });
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -89,12 +95,12 @@ test('nepodržan tip: 415; bez tokena: 401; bez fajla: 400', async () => {
 test('pretraga kroz alat i brisanje: prilog nestaje iz rezultata', async () => {
   const pdf = await upload(readFileSync(join(FIX, 'doc10.pdf')), 'doc10.pdf', 'application/pdf');
   const id = pdf.body.attachment_id as number;
-  const hits = store.search([id], 'Bjelasnica', 5);
+  const hits = store.search(AUTH.userId, [id], 'Bjelasnica', 5);
   assert.ok(hits.length > 0);
   assert.equal(hits[0].locator, 'str. 3');
   const del = await fetch(`${base}/attachments/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH.token}` } });
   assert.equal(del.status, 200);
-  assert.equal(store.search([id], 'Bjelasnica', 5).length, 0);
+  assert.equal(store.search(AUTH.userId, [id], 'Bjelasnica', 5).length, 0);
   const again = await fetch(`${base}/attachments/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH.token}` } });
   assert.equal(again.status, 404);
 });
@@ -115,14 +121,74 @@ test('uputa o prilozima stiže modelu samo kad je alat uključen i razgovor ima 
   fake.chatBodies.length = 0;
   await chat({ enabledTools: ['search_attachment'], attachments: [id] });
   const on = fake.chatBodies[0] as { messages: { role: string; content: string }[] };
-  assert.ok(on.messages.some((m) => m.role === 'system' && m.content === ATTACHMENT_NOTE));
+  // Uputa stiže uz listu priloga (id, ime, vrsta): model mora znati id-jeve za alate.
+  const note = on.messages.find((m) => m.role === 'system' && m.content.startsWith(ATTACHMENT_NOTE));
+  assert.ok(note);
+  assert.match(note.content, new RegExp(`- id ${id}: doc10\\.pdf`));
 
   fake.chatBodies.length = 0;
   await chat({ enabledTools: ['calc'], attachments: [id] });
   const off = fake.chatBodies[0] as { messages: { role: string; content: string }[] };
-  assert.equal(off.messages.some((m) => m.content === ATTACHMENT_NOTE), false);
+  assert.equal(off.messages.some((m) => m.content.startsWith(ATTACHMENT_NOTE)), false);
 
   await fetch(`${base}/attachments/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH.token}` } });
+});
+
+test('XLSX sa dva lista: 200, sažetak listova i redova', async () => {
+  const xlsx = buildXlsx([
+    { name: 'Plan', rows: [['ime', 'grad', 'iznos'], ['Ana', 'Mostar', 12], ['Ivo', 'Tuzla', 7]] },
+    { name: 'Budzet', rows: [['stavka', 'iznos'], ['hrana', 250]] },
+  ]);
+  const r = await upload(xlsx, 'plan.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.kind, 'xlsx');
+  assert.equal(r.body.sheets, 2);
+  assert.equal(r.body.rows, 5);
+  await fetch(`${base}/attachments/${r.body.attachment_id as number}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH.token}` } });
+});
+
+test('XLSX preko 10 listova: 413 (ne skraćuje se tiho)', async () => {
+  const sheets = Array.from({ length: 11 }, (_, i) => ({ name: `L${i}`, rows: [['a', 'b']] }));
+  const r = await upload(buildXlsx(sheets), 'puno.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(r.status, 413);
+  assert.equal(r.body.error, 'too_many_sheets');
+});
+
+test('XLSX preko 20000 redova: 413 (odbijen, ne skraćuje se)', async () => {
+  const rows = Array.from({ length: 20001 }, (_, i) => [`red ${i}`]);
+  const r = await upload(buildXlsx([{ name: 'Veliki', rows }]), 'veliki.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(r.status, 413);
+  assert.equal(r.body.error, 'too_many_rows');
+});
+
+test('neispravan XLSX: 400 xlsx_invalid', async () => {
+  const r = await upload(Buffer.from('nije tabela'), 'lose.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, 'xlsx_invalid');
+});
+
+test('prilog drugog korisnika: pretraga i brisanje ga ne vide', async () => {
+  const pdf = await upload(readFileSync(join(FIX, 'doc10.pdf')), 'doc10.pdf', 'application/pdf');
+  const id = pdf.body.attachment_id as number;
+  assert.equal(store.search(AUTH.userId + 1000, [id], 'Bjelasnica', 5).length, 0);
+  assert.equal(store.deleteOwned(AUTH.userId + 1000, id), false);
+  await fetch(`${base}/attachments/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${AUTH.token}` } });
+});
+
+test('fajl preko 10 MB: 413 too_large (ne greška mreže), a server nastavlja da radi', async () => {
+  const big = Buffer.alloc(10 * 1024 * 1024 + 1, 0x61);
+  const r = await upload(big, 'veliki.csv', 'text/csv');
+  assert.equal(r.status, 413);
+  assert.equal(r.body.error, 'too_large');
+  const health = await fetch(`${base}/health`);
+  assert.equal(health.status, 200);
+});
+
+test('neispravan XLSX ne ruši server: sljedeći zahtjev i dalje radi', async () => {
+  const bad = await upload(Buffer.from('ovo nije xlsx'), 'pokvaren.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  assert.equal(bad.status, 400);
+  const health = await fetch(`${base}/health`);
+  assert.equal(health.status, 200);
 });
 
 test('loš oblik polja attachments: 400', async () => {

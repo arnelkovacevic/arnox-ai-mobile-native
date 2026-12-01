@@ -4,7 +4,7 @@
 //   npm run user:list     -> ispisuje račune (bez hasha)
 import { existsSync } from 'node:fs';
 import { stdin, stdout } from 'node:process';
-import { loadConfig } from '../config.js';
+import { loadDbPaths } from '../config.js';
 import { AccountStore } from './store.js';
 import { hashPassword, validatePassword } from './password.js';
 
@@ -131,8 +131,8 @@ async function main(): Promise<void> {
   // Isto kao server: .env iz radnog foldera (sadrži DB_PATH i SERVER_TOKEN; vrijednosti se ne ispisuju).
   if (existsSync('.env')) process.loadEnvFile('.env');
   const cmd = process.argv[2];
-  const config = loadConfig(process.env);
-  const store = new AccountStore(config.accountsDbPath);
+  const paths = loadDbPaths(process.env);
+  const store = new AccountStore(paths.accountsDbPath);
   try {
     if (cmd === 'create') await create(store);
     else if (cmd === 'list') list(store);

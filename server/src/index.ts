@@ -6,6 +6,7 @@ import { AttachmentStore } from './attachments/store.js';
 import { AccountStore } from './auth/store.js';
 import { HistoryStore } from './history/store.js';
 import { createSearchAttachmentTool } from './attachments/search-tool.js';
+import { createAttachmentReadTools } from './attachments/read-tools.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import { duckDuckGo } from './tools/search.js';
@@ -52,14 +53,19 @@ const app = createApp({
   history: new HistoryStore(accounts.database()),
   attachments,
   favicons: new FaviconService(realNet),
-  toolsFor: ({ attachmentIds }) => [
+  // Alati priloga rade samo nad prilozima korisnika iz sesije (provjera vlasnika u store-u).
+  toolsFor: ({ attachmentIds, userId }) => [
     ...tools,
-    createSearchAttachmentTool(attachments, attachmentIds, (line) => console.log(line)),
+    createSearchAttachmentTool(attachments, userId, attachmentIds, (line) => console.log(line)),
+    ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
   ],
 });
 
 const server = createServer(app);
-server.requestTimeout = 10_000;
+// Vrijeme za primanje CIJELOG tijela zahtjeva. 10 s je prekidalo upload XLSX/PDF fajla od nekoliko MB
+// preko mobilne veze (klijent je to prikazao kao grešku mreže). 120 s pokriva fajl od 10 MB i sporu vezu.
+server.requestTimeout = 120_000;
+// Zaglavlja moraju stići brzo (zaštita od sporih zahtjeva).
 server.headersTimeout = 10_000;
 
 server.listen(config.port, config.host, () => {

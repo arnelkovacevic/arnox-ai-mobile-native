@@ -216,6 +216,54 @@ INSERT INTO sync_pending (conversation_uuid, op, payload_json, created_at)
 DROP TABLE sync_pending_v11;
 `,
   },
+  {
+    // XLSX prilozi: tabela attachments dobija vrstu 'xlsx' (rebuild; na nju se ne referiše druga tabela).
+    version: 13,
+    sql: `
+CREATE TABLE attachments_v13 (
+  id INTEGER PRIMARY KEY NOT NULL,
+  server_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv', 'xlsx')),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  chunks INTEGER NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+INSERT INTO attachments_v13 (id, server_id, conversation_id, kind, name, size, units, chunks, created_at)
+  SELECT id, server_id, conversation_id, kind, name, size, units, chunks, created_at FROM attachments;
+DROP TABLE attachments;
+ALTER TABLE attachments_v13 RENAME TO attachments;
+CREATE INDEX idx_attachments_conversation ON attachments (conversation_id);
+`,
+  },
+  {
+    // Prilog poslan uz poruku: message_id je prazan dok je prilog u traci iznad unosa (čeka slanje).
+    version: 14,
+    sql: `
+ALTER TABLE attachments ADD COLUMN message_id INTEGER REFERENCES messages (id) ON DELETE CASCADE;
+CREATE INDEX idx_attachments_message ON attachments (message_id);
+`,
+  },
+  {
+    // Veza prilog-poruka lokalno (kao na serveru). Prilozi bez veze čekaju slanje.
+    version: 15,
+    sql: `
+CREATE TABLE message_attachments (
+  message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+  attachment_id INTEGER NOT NULL REFERENCES attachments (id) ON DELETE CASCADE,
+  server_attachment_id INTEGER NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (message_id, attachment_id)
+);
+INSERT INTO message_attachments (message_id, attachment_id, server_attachment_id, position)
+  SELECT message_id, id, server_id, 0 FROM attachments WHERE message_id IS NOT NULL;
+DROP INDEX idx_attachments_message;
+ALTER TABLE attachments DROP COLUMN message_id;
+CREATE INDEX idx_message_attachments_att ON message_attachments (attachment_id);
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

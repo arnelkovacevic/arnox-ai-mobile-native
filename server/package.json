@@ -13,6 +13,7 @@
     "dev": "tsx src/index.ts",
     "user:create": "tsx src/auth/cli.ts create",
     "user:list": "tsx src/auth/cli.ts list",
+    "user:delete": "tsx src/auth/delete-cli.ts",
     "check": "tsc --noEmit && tsx --test \"src/**/*.test.ts\"",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
@@ -26,6 +27,7 @@
   "dependencies": {
     "busboy": "1.6.0",
     "csv-parse": "6.1.0",
-    "pdfjs-dist": "5.4.624"
+    "pdfjs-dist": "5.4.624",
+    "read-excel-file": "9.3.20"
   }
 }

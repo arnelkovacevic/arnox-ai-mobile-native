@@ -11,6 +11,7 @@ export const LOGIN_MAX_PER_IP = 20;
 export type LoginResult =
   | { kind: 'ok'; token: string; expiresAt: number; user: { id: number; email: string; isAdmin: boolean } }
   | { kind: 'invalid' }
+  | { kind: 'disabled' }
   | { kind: 'rate_limited' };
 
 // Lažni hash za nepoznate e-mailove: isti posao (scrypt) kao za postojeće račune, pa vrijeme ne otkriva račun.
@@ -38,6 +39,8 @@ export async function login(store: AccountStore, rawEmail: string, password: str
     store.recordAttempt(email, ip, false, now);
     return { kind: 'invalid' };
   }
+  // Lozinka je tačna, ali je račun onemogućen: nema sesije. Tek ovdje se javlja da račun postoji.
+  if (user.disabled === 1) return { kind: 'disabled' };
   store.recordAttempt(email, ip, true, now);
   store.setLastLogin(user.id, now);
   const session = issueSession(store, user.id, now);

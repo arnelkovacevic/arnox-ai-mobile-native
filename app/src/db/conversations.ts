@@ -524,16 +524,18 @@ export interface AttachmentRow {
   id: number;
   serverId: number;
   conversationId: number;
-  kind: 'pdf' | 'csv';
+  kind: 'pdf' | 'csv' | 'xlsx';
   name: string;
   size: number;
   units: number;
   chunks: number;
+  // Poruka uz koju je prilog poslan (null dok čeka slanje).
+  messageId: number | null;
 }
 
 export interface NewAttachment {
   serverId: number;
-  kind: 'pdf' | 'csv';
+  kind: 'pdf' | 'csv' | 'xlsx';
   name: string;
   size: number;
   units: number;
@@ -554,21 +556,23 @@ export async function addAttachment(db: DbQuery, conversationId: number, a: NewA
   return Number(res.lastInsertRowId);
 }
 
-export async function listAttachments(db: DbQuery, conversationId: number): Promise<AttachmentRow[]> {
-  const rows = await db.getAllAsync<{
-    id: number;
-    server_id: number;
-    conversation_id: number;
-    kind: 'pdf' | 'csv';
-    name: string;
-    size: number;
-    units: number;
-    chunks: number;
-  }>(
-    'SELECT id, server_id, conversation_id, kind, name, size, units, chunks FROM attachments WHERE conversation_id = ? ORDER BY id ASC',
-    conversationId
-  );
-  return rows.map((r) => ({
+type AttachmentDbRow = {
+  id: number;
+  server_id: number;
+  conversation_id: number;
+  kind: 'pdf' | 'csv' | 'xlsx';
+  name: string;
+  size: number;
+  units: number;
+  chunks: number;
+  message_id: number | null;
+};
+
+const ATTACHMENT_SELECT = `SELECT a.id, a.server_id, a.conversation_id, a.kind, a.name, a.size, a.units, a.chunks, ma.message_id
+  FROM attachments a LEFT JOIN message_attachments ma ON ma.attachment_id = a.id`;
+
+function toAttachmentRow(r: AttachmentDbRow): AttachmentRow {
+  return {
     id: r.id,
     serverId: r.server_id,
     conversationId: r.conversation_id,
@@ -577,7 +581,86 @@ export async function listAttachments(db: DbQuery, conversationId: number): Prom
     size: r.size,
     units: r.units,
     chunks: r.chunks,
-  }));
+    messageId: r.message_id,
+  };
+}
+
+// Prilozi koji čekaju slanje (u traci iznad unosa): još nisu vezani ni za jednu poruku.
+export async function listAttachments(db: DbQuery, conversationId: number): Promise<AttachmentRow[]> {
+  const rows = await db.getAllAsync<AttachmentDbRow>(
+    `${ATTACHMENT_SELECT} WHERE a.conversation_id = ? AND ma.message_id IS NULL ORDER BY a.id ASC`,
+    conversationId
+  );
+  return rows.map(toAttachmentRow);
+}
+
+// Svi prilozi razgovora, sa porukom uz koju su poslani (ako jesu).
+export async function listAttachmentsByConversation(db: DbQuery, conversationId: number): Promise<AttachmentRow[]> {
+  const rows = await db.getAllAsync<AttachmentDbRow>(`${ATTACHMENT_SELECT} WHERE a.conversation_id = ? ORDER BY a.id ASC`, conversationId);
+  return rows.map(toAttachmentRow);
+}
+
+// Prilozi čekanja postaju prilozi poruke (lokalna veza), redoslijed kao u traci.
+export async function linkPendingAttachments(db: DbQuery, conversationId: number, messageId: number): Promise<void> {
+  const pending = await listAttachments(db, conversationId);
+  for (const [position, a] of pending.entries()) {
+    await db.runAsync(
+      'INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, server_attachment_id, position) VALUES (?, ?, ?, ?)',
+      messageId,
+      a.id,
+      a.serverId,
+      position
+    );
+  }
+}
+
+// Server id-jevi priloga uz poruku, po redoslijedu (za slanje na server).
+export async function listMessageServerAttachmentIds(db: DbQuery, messageId: number): Promise<number[]> {
+  const rows = await db.getAllAsync<{ server_attachment_id: number }>(
+    'SELECT server_attachment_id FROM message_attachments WHERE message_id = ? ORDER BY position ASC',
+    messageId
+  );
+  return rows.map((r) => Number(r.server_attachment_id));
+}
+
+// Lokalna poruka po UUID-u (za vezu sa prilozima sa servera).
+export async function getMessageIdByUuid(db: DbQuery, uuid: string): Promise<number | null> {
+  const rows = await db.getAllAsync<{ id: number }>('SELECT id FROM messages WHERE uuid = ?', uuid);
+  return rows.length > 0 ? Number(rows[0].id) : null;
+}
+
+// Prilozi sa servera uz poruku (drugi telefon ili posle reinstalacije). Samo ime, veličina i vrsta:
+// tekst priloga se ne preuzima. Postojeći lokalni zapis se ne prepisuje praznim podacima.
+export async function applyRemoteAttachments(
+  db: DbQuery,
+  conversationId: number,
+  messageId: number,
+  items: { id: number; name: string; kind: 'pdf' | 'csv' | 'xlsx'; size: number }[]
+): Promise<void> {
+  for (const [position, it] of items.entries()) {
+    const existing = await db.getAllAsync<{ id: number }>('SELECT id FROM attachments WHERE server_id = ? AND conversation_id = ?', it.id, conversationId);
+    let localId: number;
+    if (existing.length > 0) {
+      localId = Number(existing[0].id);
+    } else {
+      const res = await db.runAsync(
+        'INSERT INTO attachments (server_id, conversation_id, kind, name, size, units, chunks) VALUES (?, ?, ?, ?, ?, 0, 0)',
+        it.id,
+        conversationId,
+        it.kind,
+        it.name,
+        it.size
+      );
+      localId = Number(res.lastInsertRowId);
+    }
+    await db.runAsync(
+      'INSERT OR IGNORE INTO message_attachments (message_id, attachment_id, server_attachment_id, position) VALUES (?, ?, ?, ?)',
+      messageId,
+      localId,
+      it.id,
+      position
+    );
+  }
 }
 
 export async function deleteAttachmentRow(db: DbQuery, id: number): Promise<void> {

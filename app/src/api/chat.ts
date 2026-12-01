@@ -50,6 +50,8 @@ export interface StreamOptions {
   enabledTools?: string[];
   // Id-jevi priloga razgovora (samo kad je pretraga priloga uključena).
   attachments?: number[];
+  // Prilozi uz korisničku poruku (veza na serveru; šalje se uvijek kad poruka ima priloge).
+  attachmentIds?: number[];
   onToolCall?: (ev: ToolCallEvent) => void;
   onToolResult?: (ev: ToolResultEvent) => void;
   onConfirmRequired?: (ev: ToolCallEvent) => void;
@@ -140,6 +142,7 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         tools: options.tools === true,
         ...(options.enabledTools !== undefined ? { enabledTools: options.enabledTools } : {}),
         ...(options.attachments && options.attachments.length > 0 ? { attachments: options.attachments } : {}),
+        ...(options.attachmentIds && options.attachmentIds.length > 0 ? { attachment_ids: options.attachmentIds } : {}),
         ...(options.history
           ? {
               conversation_id: options.history.conversationId,

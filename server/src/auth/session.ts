@@ -45,7 +45,8 @@ export function resolveSession(store: AccountStore, token: string, now: number =
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   if (session.revoked_at !== null || session.expires_at <= now) return null;
   const user: UserRow | undefined = store.findUserById(session.user_id);
-  if (!user) return null;
+  // Onemogućen korisnik nema pristup ni sa postojećom sesijom.
+  if (!user || user.disabled === 1) return null;
   const expiresAt = now + SESSION_DAYS * DAY_MS;
   store.touchSession(session.id, now, expiresAt);
   return { id: user.id, email: user.email, isAdmin: user.is_admin === 1, sessionId: session.id, expiresAt };

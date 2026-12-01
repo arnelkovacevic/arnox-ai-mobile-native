@@ -1,5 +1,7 @@
 // Prilozi na serveru: upload (multipart) i brisanje. Fajl ide samo na adresu servera koju je korisnik upisao.
-// Koristi ugrađeni fetch, jer on šalje fajl iz lokalne putanje (uri) u React Native-u.
+
+import { Platform } from 'react-native';
+import * as LegacyFileSystem from 'expo-file-system/legacy';
 
 export type AttachmentErrorCode =
   | 'no_text'
@@ -7,22 +9,32 @@ export type AttachmentErrorCode =
   | 'too_many_rows'
   | 'pdf_invalid'
   | 'csv_invalid'
+  | 'xlsx_invalid'
+  | 'too_many_sheets'
   | 'too_large'
   | 'unsupported_type'
   | 'unauthorized'
   | 'network'
+  | 'timeout'
   | 'server_error';
 
 export class AttachmentApiError extends Error {
-  constructor(public readonly code: AttachmentErrorCode) {
+  // detail: kod koji je server vratio (za greške koje aplikacija nema poseban tekst).
+  constructor(
+    public readonly code: AttachmentErrorCode,
+    public readonly detail?: string
+  ) {
     super(code);
     this.name = 'AttachmentApiError';
   }
 }
 
+// Otpremanje može trajati dugo za veći fajl preko mobilne veze.
+export const UPLOAD_TIMEOUT_MS = 120_000;
+
 export interface UploadedAttachment {
   serverId: number;
-  kind: 'pdf' | 'csv';
+  kind: 'pdf' | 'csv' | 'xlsx';
   name: string;
   size: number;
   units: number;
@@ -42,6 +54,8 @@ function mapCode(code: string | undefined): AttachmentErrorCode {
     case 'too_many_rows':
     case 'pdf_invalid':
     case 'csv_invalid':
+    case 'xlsx_invalid':
+    case 'too_many_sheets':
     case 'too_large':
     case 'unsupported_type':
       return code;
@@ -50,22 +64,87 @@ function mapCode(code: string | undefined): AttachmentErrorCode {
   }
 }
 
-export async function uploadAttachment(serverUrl: string, token: string, file: PickedFile): Promise<UploadedAttachment> {
-  const form = new FormData();
-  // React Native prima objekat sa uri-jem za fajl iz lokalnog sistema.
-  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
-  let res: Response;
-  try {
-    res = await fetch(`${serverUrl}/upload`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
-  } catch {
-    throw new AttachmentApiError('network');
+// Slanje fajla na telefonu ide kroz expo-file-system (multipart iz lokalne putanje). Obični fetch sa FormData
+// objektom za lokalni fajl je na telefonu padao odmah ("Network request failed"), pa se ne koristi za native.
+// Na webu nema lokalne putanje, pa se ostaje na fetch-u sa FormData.
+async function sendFile(url: string, token: string, file: PickedFile): Promise<{ status: number; text: string }> {
+  if (Platform.OS !== 'web') {
+    // Kopija u posebnoj mapi u kešu, sa tačnim imenom fajla: ime u multipart zahtjevu dolazi iz putanje.
+    const safe = file.name.replace(/[^\p{L}\p{N} ._()-]/gu, '_').slice(0, 120) || 'dokument';
+    const dir = `${LegacyFileSystem.cacheDirectory ?? ''}uploads-${Date.now()}/`;
+    const copy = `${dir}${safe}`;
+    await LegacyFileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    await LegacyFileSystem.copyAsync({ from: file.uri, to: copy });
+    try {
+      const task = LegacyFileSystem.uploadAsync(url, copy, {
+        httpMethod: 'POST',
+        uploadType: LegacyFileSystem.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType: file.mimeType,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const res = await withTimeout(task, UPLOAD_TIMEOUT_MS);
+      return { status: res.status, text: res.body };
+    } finally {
+      await LegacyFileSystem.deleteAsync(dir, { idempotent: true }).catch(() => undefined);
+    }
   }
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (res.status === 401) throw new AttachmentApiError('unauthorized');
-  if (!res.ok) throw new AttachmentApiError(mapCode(typeof body.error === 'string' ? body.error : undefined));
+  const form = new FormData();
+  form.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form, signal: controller.signal });
+    return { status: res.status, text: await res.text() };
+  } catch {
+    throw new AttachmentApiError(controller.signal.aborted ? 'timeout' : 'network');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Isteče li vrijeme, javlja se kao timeout. Svaka druga greška native zadatka je greška mreže.
+function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new AttachmentApiError('timeout')), ms);
+  });
+  return Promise.race([task, timeout])
+    .catch((err: unknown) => {
+      if (err instanceof AttachmentApiError) throw err;
+      throw new AttachmentApiError('network');
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+export async function uploadAttachment(serverUrl: string, token: string, file: PickedFile): Promise<UploadedAttachment> {
+  const started = Date.now();
+  let sent: { status: number; text: string };
+  try {
+    sent = await sendFile(`${serverUrl}/upload`, token, file);
+  } catch (err) {
+    const code = err instanceof AttachmentApiError ? err.code : 'network';
+    if (__DEV__) console.warn('[upload] fetch nije uspio', { code, ms: Date.now() - started, type: file.mimeType });
+    throw err instanceof AttachmentApiError ? err : new AttachmentApiError('network');
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = JSON.parse(sent.text) as Record<string, unknown>;
+  } catch {
+    body = {};
+  }
+  if (sent.status === 401) throw new AttachmentApiError('unauthorized');
+  if (sent.status < 200 || sent.status >= 300) {
+    const code = typeof body.error === 'string' ? body.error : undefined;
+    throw new AttachmentApiError(mapCode(code), code);
+  }
+  return uploadResult(body, file);
+}
+
+function uploadResult(body: Record<string, unknown>, file: PickedFile): UploadedAttachment {
   return {
     serverId: Number(body.attachment_id),
-    kind: body.kind === 'pdf' ? 'pdf' : 'csv',
+    kind: body.kind === 'pdf' || body.kind === 'xlsx' ? body.kind : 'csv',
     name: String(body.name ?? file.name),
     size: Number(body.size ?? 0),
     units: Number(body.pages ?? body.rows ?? 0),

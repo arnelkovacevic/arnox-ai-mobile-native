@@ -88,6 +88,45 @@ CREATE INDEX idx_deleted_conversations_user ON deleted_conversations (user_id, d
 ALTER TABLE messages ADD COLUMN edited_at INTEGER;
 `,
   },
+  {
+    // Veza prilog-poruka. Prilozi žive u DRUGOJ SQLite bazi (attachments.sqlite), pa attachment_id nema pravi FK:
+    // vlasništvo se provjerava u aplikaciji, a veza se briše uz poruku (kaskada) i uz prilog (unlinkAttachment).
+    version: 5,
+    sql: `
+CREATE TABLE message_attachments (
+  message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+  attachment_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (message_id, attachment_id)
+);
+CREATE INDEX idx_message_attachments_att ON message_attachments (attachment_id, user_id);
+`,
+  },
+  {
+    // Profil na serveru: ime, nadimak i slika (u bazi, da backup bude jedan fajl).
+    version: 6,
+    sql: `
+ALTER TABLE users ADD COLUMN full_name TEXT;
+ALTER TABLE users ADD COLUMN nickname TEXT;
+ALTER TABLE users ADD COLUMN avatar BLOB;
+ALTER TABLE users ADD COLUMN avatar_type TEXT;
+`,
+  },
+  {
+    // Onemogućen korisnik: ne prijavljuje se, a njegove sesije se opozivaju (ne briše se).
+    version: 7,
+    sql: `
+ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+`,
+  },
+  {
+    // Jezik korisnika (vezan za račun, kao ime i nadimak): bs, it, en ili de.
+    version: 8,
+    sql: `
+ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'bs';
+`,
+  },
 ];
 
 export interface UserRow {
@@ -97,6 +136,9 @@ export interface UserRow {
   is_admin: number;
   created_at: number;
   last_login_at: number | null;
+  disabled: number;
+  full_name: string | null;
+  language: string;
 }
 
 export interface SessionRow {
@@ -145,6 +187,44 @@ export class AccountStore {
     return this.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
   }
 
+  // Profil korisnika (ime, nadimak, ima li sliku). Slika se ne vraća ovdje (vidi getAvatar).
+  profileOf(userId: number): { full_name: string | null; nickname: string | null; has_avatar: boolean; language: string } | undefined {
+    const row = this.db
+      .prepare('SELECT full_name, nickname, language, avatar IS NOT NULL AS has_avatar FROM users WHERE id = ?')
+      .get(userId) as { full_name: string | null; nickname: string | null; language: string; has_avatar: number } | undefined;
+    return row
+      ? { full_name: row.full_name, nickname: row.nickname, has_avatar: Number(row.has_avatar) === 1, language: row.language }
+      : undefined;
+  }
+
+  // Jezik korisnika (bs, it, en, de).
+  setLanguage(userId: number, language: string): void {
+    this.db.prepare('UPDATE users SET language = ? WHERE id = ?').run(language, userId);
+  }
+
+  // Ažuriranje imena i nadimka. Undefined = ne mijenja se; null ili prazno = briše se.
+  updateProfile(userId: number, patch: { fullName?: string | null; nickname?: string | null }): void {
+    if (patch.fullName !== undefined) {
+      this.db.prepare('UPDATE users SET full_name = ? WHERE id = ?').run(patch.fullName, userId);
+    }
+    if (patch.nickname !== undefined) {
+      this.db.prepare('UPDATE users SET nickname = ? WHERE id = ?').run(patch.nickname, userId);
+    }
+  }
+
+  // Slika profila (BLOB u bazi). null briše sliku.
+  setAvatar(userId: number, type: string | null, data: Buffer | null): void {
+    this.db.prepare('UPDATE users SET avatar = ?, avatar_type = ? WHERE id = ?').run(data, type, userId);
+  }
+
+  getAvatar(userId: number): { type: string; data: Buffer } | null {
+    const row = this.db.prepare('SELECT avatar, avatar_type FROM users WHERE id = ?').get(userId) as
+      | { avatar: Uint8Array | null; avatar_type: string | null }
+      | undefined;
+    if (!row || !row.avatar || !row.avatar_type) return null;
+    return { type: row.avatar_type, data: Buffer.from(row.avatar) };
+  }
+
   findUserById(id: number): UserRow | undefined {
     return this.db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
   }
@@ -172,6 +252,55 @@ export class AccountStore {
   // Klizni rok: svaki zahtjev produžava sesiju.
   touchSession(sessionId: number, now: number, expiresAt: number): void {
     this.db.prepare('UPDATE sessions SET last_used_at = ?, expires_at = ? WHERE id = ?').run(now, expiresAt, sessionId);
+  }
+
+  // Svi korisnikovi aktivni (neopozvani) sesije se opozivaju.
+  revokeAllSessions(userId: number, now: number): number {
+    const res = this.db.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, userId);
+    return Number(res.changes);
+  }
+
+  // Broj aktivnih (neonemogućenih) administratora.
+  countActiveAdmins(): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS c FROM users WHERE is_admin = 1 AND disabled = 0').get() as { c: number };
+    return Number(row.c);
+  }
+
+  setAdmin(userId: number, isAdmin: boolean): void {
+    this.db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(isAdmin ? 1 : 0, userId);
+  }
+
+  setDisabled(userId: number, disabled: boolean): void {
+    this.db.prepare('UPDATE users SET disabled = ? WHERE id = ?').run(disabled ? 1 : 0, userId);
+  }
+
+  // Lista računa za admin ekran (bez hash-a lozinke).
+  listAllUsers(): {
+    id: number;
+    email: string;
+    is_admin: number;
+    full_name: string | null;
+    disabled: number;
+    created_at: number;
+    last_login_at: number | null;
+    language: string;
+  }[] {
+    return this.db
+      .prepare('SELECT id, email, is_admin, full_name, disabled, created_at, last_login_at, language FROM users ORDER BY id ASC')
+      .all() as never;
+  }
+
+  // Izvršava funkciju u transakciji (BEGIN IMMEDIATE, da dvije izmjene ne prođu istovremeno).
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const out = fn();
+      this.db.exec('COMMIT;');
+      return out;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   revokeSession(sessionId: number, now: number): void {

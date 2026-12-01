@@ -23,7 +23,9 @@ import {
   setAutoTitle,
   addAttachment,
   deleteAttachmentRow,
+  linkPendingAttachments,
   listAttachments,
+  listAttachmentsByConversation,
   getConversationUuid,
   getLastUserMessageUuid,
   getMessageUuid,
@@ -55,8 +57,8 @@ import { enqueueSync } from '@/db/sync-pending';
 import { markMessagesSynced } from '@/db/conversations';
 import { loadAccount } from '@/storage/account';
 import { syncBeforeStream } from '@/sync/engine';
-import { attachErrorKey } from './attachments-state';
-import { AttachmentApiError, deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
+import { attachErrorText } from './attachments-state';
+import { deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -166,9 +168,15 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         attachmentsRef.current = attRows;
         if (cancelled) return;
         setAttachments(attRows);
+        // Prilozi uz poruke (poslani), po ID-u poruke.
+        const attByMessage = new Map<number, AttachmentRow[]>();
+        for (const a of await listAttachmentsByConversation(db, chatId)) {
+          if (a.messageId !== null) attByMessage.set(a.messageId, [...(attByMessage.get(a.messageId) ?? []), a]);
+        }
         setMessages(
           rows.map((r) => ({
             ...r,
+            attachments: r.id !== undefined ? attByMessage.get(r.id) : undefined,
             sources: r.id !== undefined ? sourceMap.get(r.id) : undefined,
             tools: (toolMap.get(r.id ?? -1) ?? []).map((e) => ({
               callId: e.callId,
@@ -207,7 +215,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       clientDropped: number,
       ids: { conversationId: string | null; userMessageId: string | null },
       // Ručno traženje na webu (dugme "Traži na webu"): uključuje alate i pretragu samo za ovaj odgovor.
-      opts?: { web?: WebMode }
+      opts?: { web?: WebMode; attachments?: AttachmentRow[] }
     ) => {
       // UUID odgovora (isti ID se šalje serveru i upisuje lokalno). Bez razgovora na serveru, nema ID-jeva.
       const assistantUuid = ids.conversationId && ids.userMessageId ? newUuid() : null;
@@ -219,9 +227,15 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         return;
       }
       // Prilozi idu modelu samo kad je pretraga priloga uključena (inače model ne vidi prilog).
-      const attachIds = attachmentsSentToModel(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, attachmentsRef.current.length)
-        ? attachmentsRef.current.map((a) => a.serverId)
+      // Prilozi poslane poruke dolaze kroz opts (oni više ne čekaju u traci).
+      const sendRows = opts?.attachments ?? attachmentsRef.current;
+      const attachIds = attachmentsSentToModel(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, sendRows.length)
+        ? sendRows.map((a) => a.serverId)
         : [];
+      // Dijagnostika za razvoj: broj priloga i stanje alata (bez sadržaja).
+      if (__DEV__) {
+        console.log('[chat] prilozi', sendRows.length, 'alati', toolsRef.current, 'podrzava', supportsToolsRef.current, 'iskljuceno', toolsOffRef.current.join(','), 'poslato', attachIds.length);
+      }
       let token: string | null = null;
       try {
         token = await loadToken();
@@ -265,6 +279,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
           // Alati: glavni prekidač + lista uključenih alata (pretraga se šalje samo ako nije isključena).
           ...buildToolRequest(masterNow, supportsToolsRef.current, toolsOffRef.current, webNow, attachIds.length > 0),
           attachments: attachIds,
+          attachmentIds: sendRows.map((a) => a.serverId),
           onThinking: (piece) => {
             thinkAcc += piece;
             setThinkText(thinkAcc);
@@ -391,6 +406,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       let id = chatIdRef.current;
       const isNewChat = id === null;
       let userId: number;
+      // Prilozi koji čekaju slanje: postaju prilozi ove poruke.
+      let sentAttachments: AttachmentRow[] = [];
       // UUID razgovora i korisničke poruke: isti ID-jevi idu i na server.
       const userUuid = newUuid();
       let convUuid: string | null = null;
@@ -418,16 +435,35 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         }
         if (convUuid === null) convUuid = await getConversationUuid(db, id);
         userId = await addMessage(db, id, 'user', text, null, userUuid);
+        sentAttachments = attachmentsRef.current;
+        if (sentAttachments.length > 0) await linkPendingAttachments(db, id, userId);
       } catch {
         onNotice(t('errorGeneric'), 'error');
         return;
       }
       chatIdRef.current = id;
-      const userMessage: Message = { id: userId, role: 'user', content: text };
+      // Prilozi više ne čekaju u traci: prikazuju se uz poruku.
+      if (sentAttachments.length > 0) {
+        attachmentsRef.current = [];
+        setAttachments([]);
+      }
+      const userMessage: Message = {
+        id: userId,
+        role: 'user',
+        content: text,
+        attachments: sentAttachments.length > 0 ? sentAttachments.map((a) => ({ ...a, messageId: userId })) : undefined,
+      };
       const next = [...messagesRef.current, userMessage];
       setMessages(next);
       const req = buildRequestInfo(systemRef.current, next as PlainMessage[]);
-      await runStream(id, req.messages, isNewChat, req.dropped, { conversationId: convUuid, userMessageId: userUuid });
+      await runStream(
+        id,
+        req.messages,
+        isNewChat,
+        req.dropped,
+        { conversationId: convUuid, userMessageId: userUuid },
+        { attachments: sentAttachments }
+      );
     },
     [db, onNotice, runStream, t, syncLater]
   );
@@ -459,7 +495,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
     const convUuid = await getConversationUuid(db, id);
     const userUuid = await getLastUserMessageUuid(db, id);
-    await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, opts);
+    // Regeneracija šalje priloge iste korisničke poruke (oni su uz poruku, ne u traci).
+    const lastUserAttachments = [...kept].reverse().find((m) => m.role === 'user')?.attachments ?? [];
+    await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, { ...opts, attachments: lastUserAttachments });
   }, [db, onNotice, runStream, t, syncLater]);
 
   // Uređivanje: korisnička poruka se mijenja, sve poslije nje se briše, i odgovor se traži ponovo.
@@ -488,7 +526,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
       const convUuid = await getConversationUuid(db, id);
       const userUuid = await getMessageUuid(db, messageId);
-      await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid });
+      const lastUserAttachments = [...kept].reverse().find((m) => m.role === 'user')?.attachments ?? [];
+      await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, { attachments: lastUserAttachments });
     },
     [db, onNotice, runStream, t, syncLater]
   );
@@ -551,8 +590,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         attachmentsRef.current = rows;
         setAttachments(rows);
       } catch (err) {
-        const code = err instanceof AttachmentApiError ? err.code : 'server_error';
-        onNotice(t(attachErrorKey(code)), 'error');
+        onNotice(attachErrorText(err, t), 'error');
       } finally {
         setAttaching(false);
       }
@@ -568,8 +606,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       try {
         if (serverUrl && token) await deleteAttachment(serverUrl, token, row.serverId);
       } catch (err) {
-        const code = err instanceof AttachmentApiError ? err.code : 'server_error';
-        onNotice(t(attachErrorKey(code)), 'error');
+        onNotice(attachErrorText(err, t), 'error');
         return;
       }
       await deleteAttachmentRow(db, row.id);

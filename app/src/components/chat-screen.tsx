@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Image,
   Keyboard,
@@ -35,7 +36,7 @@ import { MessageMenu, type MessageMenuItem } from '@/components/message-menu';
 import { MessageInput } from '@/components/message-input';
 import { PlusSheet } from '@/components/plus-sheet';
 import { AttachmentStrip } from '@/components/attachment-strip';
-import * as DocumentPicker from 'expo-document-picker';
+import { isPickInFlight, pickDocument } from '@/attachments/pickAttachment';
 import { checkPickedFile } from '@/chat/attachments-state';
 import { ModelSheet } from '@/components/model-sheet';
 import { useActionSheet, useDialog, useToast } from '@/components/overlays';
@@ -111,25 +112,39 @@ export function ChatScreen({ chatId }: Props) {
 
   const chat = useChat({ chatId, onChatCreated, onNotice, onConfirmRequest });
 
-  // Dodavanje priloga: samo PDF i CSV, do 10 MB. Prilog pripada razgovoru (ne novom, još neposlanom).
+  // Dodavanje priloga: PDF, CSV ili XLSX, do 10 MB. Prilog pripada razgovoru (ne novom, još neposlanom).
+  // Izbor se ne otvara iznad otvorenog prozora, dok je aplikacija u pozadini, niti dok je prethodni izbor u toku.
   const pickAttachment = async () => {
     if (chatId === null) {
       toast.show(t('attachNoChat'));
       return;
     }
-    const res = await DocumentPicker.getDocumentAsync({
-      type: ['application/pdf', 'text/csv', 'text/plain'],
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-    if (res.canceled || res.assets.length === 0) return;
-    const asset = res.assets[0];
-    const check = checkPickedFile(asset.mimeType ?? '', asset.size);
+    if (drawer.isOpen || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
+      toast.show(t('attachCloseFirst'));
+      return;
+    }
+    if (AppState.currentState !== 'active') return;
+    if (isPickInFlight()) {
+      toast.show(t('attachPickBusy'));
+      return;
+    }
+    const outcome = await pickDocument();
+    if (outcome.status === 'busy') {
+      toast.show(t('attachPickBusy'));
+      return;
+    }
+    if (outcome.status === 'error') {
+      toast.show(t('attachPickError'), 'error');
+      return;
+    }
+    if (outcome.status === 'canceled') return;
+    const { file } = outcome;
+    const check = checkPickedFile(file.mimeType, file.size);
     if (!check.ok) {
       toast.show(t(check.reason === 'size' ? 'attachErrTooLarge' : 'attachErrType'), 'error');
       return;
     }
-    await chat.attachFile({ uri: asset.uri, name: asset.name, mimeType: asset.mimeType ?? '' });
+    await chat.attachFile({ uri: file.uri, name: file.name, mimeType: file.mimeType });
   };
 
   const removeAttachment = (row: AttachmentRow) => {
@@ -254,6 +269,13 @@ export function ChatScreen({ chatId }: Props) {
   };
 
   const onSend = () => {
+    // Dok se prilog obrađuje, poruka ostaje u polju i šalje se kad korisnik ponovo pošalje.
+    if (chat.attaching) {
+      toast.show(t('attachStillProcessing'));
+      return;
+    }
+    // Prilog uz poruku, a alat za priloge je isključen: model ga neće moći pročitati. Korisnik se obavještava.
+    if (attachments.length > 0 && attachmentsOff) toast.show(t('attachToolOff'), 'error');
     const text = draft;
     setDraft('');
     // Po slanju tastatura se zatvara (odgovor se čita sa ekrana, a ne uz tastaturu).

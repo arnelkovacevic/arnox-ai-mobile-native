@@ -3,7 +3,13 @@
 // po ispadu veze; kad se veza vrati i operacija uspije, poruka se ponovo može prikazati.
 import type { DbQuery } from '@/db/query-type';
 import { listPending, markPendingFailed, removePending, type PendingRow } from '@/db/sync-pending';
-import { getConversationIdByUuid, listUnsyncedMessages, markMessagesSynced, type MessageRowForSync } from '@/db/conversations';
+import {
+  getConversationIdByUuid,
+  listMessageServerAttachmentIds,
+  listUnsyncedMessages,
+  markMessagesSynced,
+  type MessageRowForSync,
+} from '@/db/conversations';
 import {
   deleteConversationRemote,
   HistoryApiError,
@@ -17,6 +23,11 @@ import { loadToken } from '@/storage/token';
 import { loadAccount } from '@/storage/account';
 
 // Pauze posle n-tog neuspjeha: 5 s, 30 s, 2 min, pa svakih 10 min.
+// Greške za koje stavka nikad neće uspjeti (404 od servera): ne ponavljaju se.
+export function isDroppableSyncError(err: unknown): boolean {
+  return err instanceof HistoryApiError && err.code === 'not_found';
+}
+
 export function backoffAfter(attempts: number): number {
   if (attempts <= 1) return 5_000;
   if (attempts === 2) return 30_000;
@@ -50,7 +61,9 @@ export function sanitizeMeta(json: string | null): Record<string, unknown> | nul
   }
 }
 
-function batchItem(row: MessageRowForSync) {
+// attachment_ids: prilozi uz poruku (server ih veže uz poruku). Za poruku bez priloga šalje se prazan niz,
+// da se eventualno obrisana veza na serveru ne bi vratila.
+function batchItem(row: MessageRowForSync, attachmentIds: number[]) {
   return {
     id: row.uuid,
     role: row.role === 'bot' ? 'assistant' : 'user',
@@ -59,6 +72,7 @@ function batchItem(row: MessageRowForSync) {
     model: null,
     meta: sanitizeMeta(row.meta),
     created_at: row.created_at,
+    attachment_ids: attachmentIds,
   };
 }
 
@@ -78,7 +92,8 @@ export async function executeOp(db: DbQuery, ctx: SyncContext, row: PendingRow):
       if (convId === null) return; // razgovor je lokalno obrisan: nema šta da se šalje
       const rows = await listUnsyncedMessages(db, convId, 50);
       if (rows.length === 0) return;
-      await postMessages(ctx.url, ctx.token, uuid, rows.map(batchItem));
+      const items = await Promise.all(rows.map(async (r) => batchItem(r, await listMessageServerAttachmentIds(db, r.id))));
+      await postMessages(ctx.url, ctx.token, uuid, items);
       await markMessagesSynced(db, rows.map((r) => r.uuid), Date.now());
       return;
     }
@@ -120,6 +135,11 @@ export async function processQueue(db: DbQuery, ctx: SyncContext, onFailed: () =
       await removePending(db, row.id);
       sent++;
     } catch (err) {
+      // 404 od servera: stavka ne pripada korisniku ili ne postoji. Briše se iz reda, ne ponavlja se.
+      if (isDroppableSyncError(err)) {
+        await removePending(db, row.id);
+        continue;
+      }
       failed++;
       blocked.add(row.conversation_uuid);
       const attempts = row.attempts + 1;

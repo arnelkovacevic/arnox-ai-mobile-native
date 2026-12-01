@@ -1,13 +1,17 @@
 // Ekran "Generale" (kao u screenshotu): početni ekran, izgled i boja, nadimak, jezik,
 // automatska ispravka i haptički odgovor. Izbori se odmah čuvaju.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, Pressable as RNPressable, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LANGUAGES, useI18n, type Language, type TKey } from '@/i18n';
-import { useActionSheet } from '@/components/overlays';
+import { useActionSheet, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
-import { getFlag, getNickname, setFlag, setNickname, type AppearanceMode } from '@/storage/settings';
+import { getFlag, getServerUrl, setFlag, type AppearanceMode } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+import { patchProfile } from '@/api/profile';
+import { useProfile } from '@/profile/use-profile';
+import { notifyProfileChanged } from '@/profile/profile-store';
 import { ACCENT_IDS, ACCENTS, type AccentId } from '@/theme/accents';
 import { bubbleGrid } from '@/theme/bubbles';
 import { BottomSheet } from '@/components/bottom-sheet';
@@ -35,11 +39,16 @@ export default function GeneralSettings() {
   const { t, lang, setLanguage } = useI18n();
   const { mode, setMode, accent, setAccent, colors, scheme, bubble, setBubble } = useTheme();
   const sheet = useActionSheet();
+  const toast = useToast();
   const { width: screenWidth } = useWindowDimensions();
   // Ćelija palete: 10 kolona u širini izbornika.
   const cell = Math.floor((screenWidth - 64) / 10) - 2;
 
-  const [nickname, setNicknameState] = useState(getNickname());
+  // Nadimak je na serveru: čuva se nakon kratkog zastoja pisanja (vidi useEffect ispod).
+  const { profile, reload } = useProfile();
+  const [nickEdit, setNickEdit] = useState<string | null>(null);
+  const nickname = nickEdit ?? profile?.nickname ?? '';
+  const setNicknameState = setNickEdit;
   const [autocorrect, setAutocorrect] = useState(getFlag('autocorrect', true));
   const [haptics, setHaptics] = useState(getFlag('haptics', true));
   const [sticky, setSticky] = useState(getFlag('toastSticky', false));
@@ -54,15 +63,49 @@ export default function GeneralSettings() {
   };
 
 
+  // Čuvanje nadimka na serveru: 800 ms nakon zadnje izmjene, samo ako se razlikuje od sačuvanog.
+  useEffect(() => {
+    if (nickEdit === null || profile === null || nickEdit === profile.nickname) return;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const url = getServerUrl();
+        const token = await loadToken().catch(() => null);
+        if (!url || !token) return;
+        try {
+          await patchProfile(url, token, { nickname: nickEdit });
+          await reload();
+          notifyProfileChanged();
+        } catch {
+          toast.show(t('profileError'), 'error');
+        }
+      })();
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [nickEdit, profile, reload, t, toast]);
+
+  // Izbor jezika: odmah se primjenjuje, a snima se na serveru (jezik je vezan za korisnika).
   const pickLanguage = () => {
     sheet.show({
       title: t('generalLanguage'),
       cancelText: t('cancel'),
       items: LANGUAGES.map((code) => ({
         label: t(LANGUAGE_KEYS[code]),
-        onPress: () => setLanguage(code),
+        onPress: () => void chooseLanguage(code),
       })),
     });
+  };
+
+  const chooseLanguage = async (code: Language) => {
+    setLanguage(code);
+    const url = getServerUrl();
+    const token = await loadToken().catch(() => null);
+    if (!url || !token) return;
+    try {
+      await patchProfile(url, token, { language: code });
+      notifyProfileChanged();
+    } catch {
+      toast.show(t('profileError'), 'error');
+    }
   };
 
   return (
@@ -96,7 +139,6 @@ export default function GeneralSettings() {
             placeholder={t('generalNicknamePlaceholder')}
             onChangeText={(text) => {
               setNicknameState(text);
-              setNickname(text);
             }}
             last
           />

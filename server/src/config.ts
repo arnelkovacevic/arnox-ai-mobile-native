@@ -58,6 +58,15 @@ function validateOrigin(origin: string): string {
   return url.origin;
 }
 
+// Putanje baza za alate iz terminala (user:create, user:list, user:delete). Ne zahtijeva SERVER_TOKEN:
+// token je potreban samo HTTP serveru, a alati iz terminala ga ne koriste.
+export function loadDbPaths(env: NodeJS.ProcessEnv): { accountsDbPath: string; attachmentsDbPath: string } {
+  return {
+    accountsDbPath: env.DB_PATH && env.DB_PATH.trim() !== '' ? env.DB_PATH.trim() : 'data/arnox.db',
+    attachmentsDbPath: env.ATTACHMENTS_DB && env.ATTACHMENTS_DB.trim() !== '' ? env.ATTACHMENTS_DB.trim() : 'data/attachments.sqlite',
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
   const token = (env.SERVER_TOKEN ?? '').trim();
   if (token.length < MIN_TOKEN_LENGTH) {

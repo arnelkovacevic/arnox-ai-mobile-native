@@ -28,6 +28,9 @@ export const SERVER_TOOL_NAME: Record<ToolKey, string> = {
   attach: 'search_attachment',
 };
 
+// Alati priloga: pretraga, opis tabele, čitanje redova i čitanje stranica. Uključuju se zajedno sa prilogom.
+export const ATTACH_TOOL_NAMES = ['search_attachment', 'describe_attachment', 'read_rows', 'read_pages'];
+
 // Uputa modelu kad je pretraga na "uvijek": prvo pretraži. Datum i pravila o izvorima dodaje server.
 export const WEB_ALWAYS_NOTE =
   'Za pitanja o aktuelnim događajima, cijenama, vremenu i stvarima koje ne znaš pouzdano, prvo pozovi alat web_search.';
@@ -79,7 +82,7 @@ export function activeToolNames(
     if (i.key === 'web') return webMode !== 'off';
     if (i.key === 'attach') return hasAttachments && !toolsOff.includes('attach');
     return !toolsOff.includes(i.key);
-  }).map((i) => SERVER_TOOL_NAME[i.key]);
+  }).flatMap((i) => (i.key === 'attach' ? ATTACH_TOOL_NAMES : [SERVER_TOOL_NAME[i.key]]));
 }
 
 // Tekst na dugmetu Alati: "Alati" ili "Alati (2)" (broj uključenih).

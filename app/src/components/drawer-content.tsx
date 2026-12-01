@@ -21,7 +21,7 @@ import { useI18n, type TKey } from '@/i18n';
 import { useCallWithToast, useDialog, useToast } from '@/components/overlays';
 import { useAppDrawer } from '@/components/app-drawer';
 import { useTheme } from '@/theme/theme';
-import { getFullName, getNickname, getProfilePhoto } from '@/storage/settings';
+import { useProfile } from '@/profile/use-profile';
 import { syncConversationDelete, syncConversationUpdate } from '@/chat/sync';
 import { useConversations } from '@/chat/use-conversations';
 import { notifyConversationsChanged } from '@/chat/conversationsStore';
@@ -62,11 +62,12 @@ export function DrawerContent() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   // Profil se čita pri svakom iscrtavanju (vraćanje sa ekrana Profil osvježava prikaz).
-  const fullNameValue = getFullName();
-  const nicknameValue = getNickname();
-  const profilePhoto = getProfilePhoto();
-  const initials = profileInitials(fullNameValue, nicknameValue);
-  const footerName = fullNameValue || nicknameValue || t('appName');
+  // Profil je sa servera (vezan za prijavljeni račun).
+  const { profile, avatarUri: profilePhoto } = useProfile();
+  const fullNameValue = profile?.fullName ?? '';
+  const nicknameValue = profile?.nickname ?? '';
+  const initials = profileInitials(fullNameValue, nicknameValue || (profile?.email ?? ''));
+  const footerName = fullNameValue || nicknameValue || profile?.email || t('appName');
   const [query, setQuery] = useState('');
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Dodir van polja za pretragu (stavke, lista, donji red) zatvara pretragu i briše upit.
@@ -99,8 +100,12 @@ export function DrawerContent() {
       cancelText: t('cancel'),
     });
     if (!name) return;
-    const ok = await callSafe(() => renameConversation(db, item.id, name), t('errorGeneric'));
-    if (ok !== undefined) {
+    // callSafe vraća rezultat funkcije; funkcija mora vratiti true da bi uspjeh bio vidljiv (inače se uspjeh ne javlja).
+    const ok = await callSafe(async () => {
+      await renameConversation(db, item.id, name);
+      return true;
+    }, t('errorGeneric'));
+    if (ok === true) {
       // Lista se osvježava odmah, pa tek onda ide sinhronizacija (ne čeka mrežu).
       reload();
       await syncConversationUpdate(db, item.id, { title: name }, () => toast.show(t('syncLater'))).catch(() => undefined);
@@ -108,8 +113,11 @@ export function DrawerContent() {
   };
 
   const onTogglePin = async (item: ListedConversation) => {
-    const ok = await callSafe(() => setPinned(db, item.id, !item.pinned), t('errorGeneric'));
-    if (ok !== undefined) {
+    const ok = await callSafe(async () => {
+      await setPinned(db, item.id, !item.pinned);
+      return true;
+    }, t('errorGeneric'));
+    if (ok === true) {
       reload();
       await syncConversationUpdate(db, item.id, { pinned: !item.pinned }, () => toast.show(t('syncLater'))).catch(() => undefined);
     }
@@ -126,9 +134,12 @@ export function DrawerContent() {
     if (!confirmed) return;
     // UUID se uzima prije lokalnog brisanja, da se isti razgovor obriše i na serveru.
     const uuid = await getConversationUuid(db, item.id).catch(() => null);
-    const ok = await callSafe(() => deleteConversation(db, item.id), t('errorGeneric'));
-    if (ok === undefined) return;
-    // Lokalno brisanje je gotovo: lista se odmah osvježava, pa tek onda server.
+    const ok = await callSafe(async () => {
+      await deleteConversation(db, item.id);
+      return true;
+    }, t('errorGeneric'));
+    if (ok !== true) return;
+    // Lokalno brisanje je gotovo: lista se odmah osvježava, a ako je obrisani chat otvoren, ulazi se u novi.
     reload();
     toast.show(t('chatDeleted'));
     if (pathname === `/chat/${item.id}`) router.replace('/new');

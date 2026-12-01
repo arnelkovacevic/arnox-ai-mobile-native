@@ -40,20 +40,7 @@ export function setFlag(key: string, value: boolean): void {
   persist(`flag.${key}`, value ? '1' : '0');
 }
 
-export function getNickname(): string {
-  return cache.get(KEY_NICKNAME) ?? '';
-}
 
-export function setNickname(name: string): void {
-  const clean = name.trim();
-  if (!clean) {
-    cache.delete(KEY_NICKNAME);
-    persist(KEY_NICKNAME, null);
-    return;
-  }
-  cache.set(KEY_NICKNAME, clean);
-  persist(KEY_NICKNAME, clean);
-}
 const DEFAULT_MODEL = 'qwen3.5:4b';
 
 export interface SettingsDb {
@@ -134,34 +121,9 @@ export function setModel(name: string): void {
 }
 
 // Profil: puno ime i putanja do lokalne fotografije (sve se čuva samo na uređaju).
-export function getFullName(): string {
-  return cache.get('profile.fullName') ?? '';
-}
 
-export function setFullName(name: string): void {
-  const clean = name.trim().slice(0, 80);
-  if (!clean) {
-    cache.delete('profile.fullName');
-    persist('profile.fullName', null);
-    return;
-  }
-  cache.set('profile.fullName', clean);
-  persist('profile.fullName', clean);
-}
 
-export function getProfilePhoto(): string | null {
-  return cache.get('profile.photo') ?? null;
-}
 
-export function setProfilePhoto(path: string | null): void {
-  if (!path) {
-    cache.delete('profile.photo');
-    persist('profile.photo', null);
-    return;
-  }
-  cache.set('profile.photo', path);
-  persist('profile.photo', path);
-}
 
 // Izbor boje poruka korisnika: null = zadana siva, 'accent' = prati naglasak, inače #RRGGBB.
 export function getBubble(): string | null {
@@ -192,3 +154,18 @@ export function setAccentId(id: 'blue' | 'purple' | 'red' | 'green' | 'orange'):
   persist('appearance.accent', id);
 }
 
+// Lokalni profil iz starih verzija: samo za jednokratnu ponudu prenosa na server, pa se briše.
+export function readLegacyProfile(): { fullName: string; nickname: string; photo: string | null } {
+  return {
+    fullName: cache.get('profile.fullName') ?? '',
+    nickname: cache.get(KEY_NICKNAME) ?? '',
+    photo: cache.get('profile.photo') ?? null,
+  };
+}
+
+export function clearLegacyProfile(): void {
+  for (const key of ['profile.fullName', KEY_NICKNAME, 'profile.photo']) {
+    cache.delete(key);
+    persist(key, null);
+  }
+}

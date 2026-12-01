@@ -100,6 +100,41 @@ export class HistoryStore {
     return rows as unknown as ConversationRow[];
   }
 
+  // Veza priloga sa porukom: zamjenjuje prethodne veze te poruke (idempotentno). Vlasništvo je već provjereno.
+  linkAttachments(userId: number, messageId: string, attachmentIds: number[]): void {
+    this.db.exec('BEGIN;');
+    try {
+      this.db.prepare('DELETE FROM message_attachments WHERE message_id = ? AND user_id = ?').run(messageId, userId);
+      const ins = this.db.prepare('INSERT INTO message_attachments (message_id, attachment_id, user_id, position) VALUES (?, ?, ?, ?)');
+      attachmentIds.forEach((id, position) => ins.run(messageId, String(id), userId, position));
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  // Prilozi po porukama razgovora (redoslijed po poziciji). Samo vlastiti razgovor.
+  attachmentLinks(userId: number, conversationId: string): Map<string, number[]> {
+    const out = new Map<string, number[]>();
+    if (this.ownerOf(conversationId) !== userId) return out;
+    const rows = this.db
+      .prepare(
+        `SELECT ma.message_id AS messageId, ma.attachment_id AS attachmentId
+           FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
+          WHERE m.conversation_id = ? AND ma.user_id = ?
+          ORDER BY ma.position ASC`
+      )
+      .all(conversationId, userId) as { messageId: string; attachmentId: string }[];
+    for (const r of rows) out.set(r.messageId, [...(out.get(r.messageId) ?? []), Number(r.attachmentId)]);
+    return out;
+  }
+
+  // Briše sve veze tog priloga (sam prilog briše se u bazi priloga).
+  unlinkAttachment(userId: number, attachmentId: number): void {
+    this.db.prepare('DELETE FROM message_attachments WHERE attachment_id = ? AND user_id = ?').run(String(attachmentId), userId);
+  }
+
   // Poruke vlastitog razgovora po vremenu (najstarije prvo, zadnjih "limit"). Null ako nije vlastiti.
   listMessages(userId: number, conversationId: string, limit: number): unknown[] | null {
     if (this.ownerOf(conversationId) !== userId) return null;

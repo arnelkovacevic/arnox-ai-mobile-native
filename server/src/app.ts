@@ -22,6 +22,8 @@ import { AttachmentStore } from './attachments/store.js';
 import { validDomain, type FaviconService } from './favicon/favicon.js';
 import { readUpload } from './attachments/upload.js';
 import { ATTACHMENT_NOTE } from './attachments/note.js';
+import { AVATAR_MAX_BYTES, NAME_MAX_CHARS, NICKNAME_MAX_CHARS, detectImageType, normalizeField } from './auth/profile.js';
+import { createAdminLimiter, createUserByAdmin, isLanguage, toPublic, updateUserByAdmin } from './admin/users.js';
 import { HISTORY_TOKEN_BUDGET } from './config.js';
 import { extractTextCalls } from './tools/text-calls.js';
 
@@ -48,7 +50,7 @@ export interface AppDeps {
   // Ikone izvora (favicon). Bez ovoga ruta vraća 503, a klijent prikazuje inicijale.
   favicons?: FaviconService;
   // Alati za zahtjev; prima id-jeve priloga razgovora (npr. za search_attachment).
-  toolsFor?: (ctx: { attachmentIds: number[] }) => Tool[];
+  toolsFor?: (ctx: { attachmentIds: number[]; userId: number }) => Tool[];
 }
 
 // Najviše koraka alata po odgovoru.
@@ -160,12 +162,24 @@ const STATUSES_FOR_SYNC = new Set(['complete', 'stopped', 'error']);
 const MAX_SYNC_CONTENT = 64000;
 const MAX_SYNC_META_BYTES = 4096;
 
+// Stavka batch-a poruka. attachmentIds: undefined = veza se ne dira, [] = bez priloga.
+export interface BatchItem {
+  id: string;
+  role: string;
+  content: string;
+  status: string;
+  model: string | null;
+  meta: unknown;
+  created_at: number;
+  attachmentIds?: number[];
+}
+
 // Batch poruka: 1 do 50 stavki. Meta je objekat do 4 KB. Vraća null za neispravan oblik.
-export function parseMessageBatch(body: unknown): { id: string; role: string; content: string; status: string; model: string | null; meta: unknown; created_at: number }[] | null {
+export function parseMessageBatch(body: unknown): BatchItem[] | null {
   if (typeof body !== 'object' || body === null) return null;
   const list = (body as { messages?: unknown }).messages;
   if (!Array.isArray(list) || list.length < 1 || list.length > 50) return null;
-  const out: { id: string; role: string; content: string; status: string; model: string | null; meta: unknown; created_at: number }[] = [];
+  const out: BatchItem[] = [];
   for (const raw of list) {
     if (typeof raw !== 'object' || raw === null) return null;
     const it = raw as Record<string, unknown>;
@@ -181,7 +195,16 @@ export function parseMessageBatch(body: unknown): { id: string; role: string; co
       if (Buffer.byteLength(JSON.stringify(it.meta), 'utf8') > MAX_SYNC_META_BYTES) return null;
       meta = it.meta;
     }
-    out.push({ id: it.id, role: it.role, content: it.content, status, model: (it.model as string | null | undefined) ?? null, meta, created_at: it.created_at });
+    // attachment_ids (opciono, najviše 5): prilozi uz ovu poruku. Undefined znači da se veza ne dira.
+    let attachmentIds: number[] | undefined;
+    if (it.attachment_ids !== undefined) {
+      if (!Array.isArray(it.attachment_ids) || it.attachment_ids.length > 5) return null;
+      for (const id of it.attachment_ids) {
+        if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return null;
+      }
+      attachmentIds = [...new Set(it.attachment_ids as number[])];
+    }
+    out.push({ id: it.id, role: it.role, content: it.content, status, model: (it.model as string | null | undefined) ?? null, meta, created_at: it.created_at, attachmentIds });
   }
   return out;
 }
@@ -241,6 +264,79 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   const historyTokenBudget = deps.historyTokenBudget ?? HISTORY_TOKEN_BUDGET;
   const limiter = new RateLimiter(config.rateLimitPerMinute);
 
+  // Svi id-jevi priloga pripadaju korisniku (provjera u bazi priloga; tuđi ili nepostojeći = false).
+  function ownsAll(userId: number, ids: number[]): boolean {
+    if (!deps.attachments) return false;
+    return deps.attachments.ownedAmong(userId, ids).length === new Set(ids).size;
+  }
+
+  // Meta podaci priloga za odgovor uz poruku (bez teksta). Null ako prilog više ne postoji.
+  function attachmentMeta(userId: number, id: number): { id: number; name: string; kind: string; size: number; status: string } | null {
+    if (!deps.attachments) return null;
+    const info = deps.attachments.describe(userId, id);
+    if (!info) return null;
+    return { id: info.id, name: info.name, kind: info.kind, size: info.size, status: 'ready' };
+  }
+
+  // Admin rute: samo za administratore. Ograničenje kreiranja je po administratoru.
+  const allowAdminCreate = createAdminLimiter();
+
+  async function handleAdminUsers(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser, path: string): Promise<number> {
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    if (!user.isAdmin) {
+      req.resume();
+      return reply(res, 403, { error: 'forbidden' }, cors);
+    }
+    const store = deps.accounts;
+    if (path === '/admin/users') {
+      if (req.method === 'GET') {
+        req.resume();
+        return reply(res, 200, { users: store.listAllUsers().map(toPublic) }, cors);
+      }
+      if (req.method !== 'POST') {
+        req.resume();
+        return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, POST', ...cors });
+      }
+      let raw: string;
+      try {
+        raw = await readBody(req, 4096);
+      } catch {
+        return reply(res, 413, { error: 'payload_too_large' }, cors);
+      }
+      const body = parseJsonOrNull(raw) as Record<string, unknown> | null;
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'invalid_request' }, cors);
+      const r = await createUserByAdmin(store, allowAdminCreate, user.id, { email: body.email, password: body.password, role: body.role, full_name: body.full_name, language: body.language }, log);
+      if (r.kind === 'created') return reply(res, 201, { user: r.user }, cors);
+      if (r.kind === 'email_taken') return reply(res, 409, { error: 'auth.email_taken' }, cors);
+      if (r.kind === 'rate_limited') return reply(res, 429, { error: 'admin.rate_limited' }, cors);
+      // Lozinka: kod je tačno pravilo koje nedostaje (aplikacija ga prikazuje). Ostalo: opšta greška sa poljem.
+      if (r.field === 'password') return reply(res, 400, { error: r.reason }, cors);
+      return reply(res, 400, { error: 'invalid_request', field: r.field, reason: r.reason }, cors);
+    }
+    const one = /^\/admin\/users\/(\d{1,12})$/.exec(path);
+    if (one) {
+      if (req.method !== 'PATCH') {
+        req.resume();
+        return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'PATCH', ...cors });
+      }
+      let raw: string;
+      try {
+        raw = await readBody(req, 1024);
+      } catch {
+        return reply(res, 413, { error: 'payload_too_large' }, cors);
+      }
+      const body = parseJsonOrNull(raw) as Record<string, unknown> | null;
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'invalid_request' }, cors);
+      const r = updateUserByAdmin(store, user.id, Number(one[1]), { role: body.role, disabled: body.disabled }, log);
+      if (r.kind === 'ok') return reply(res, 200, { user: r.user }, cors);
+      if (r.kind === 'not_found') return reply(res, 404, { error: 'not_found' }, cors);
+      if (r.kind === 'last_admin') return reply(res, 409, { error: 'admin.last_admin' }, cors);
+      return reply(res, 400, { error: 'invalid_request', field: r.field, reason: r.reason }, cors);
+    }
+    req.resume();
+    return reply(res, 404, { error: 'not_found' }, cors);
+  }
+
   async function handleChat(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
     const contentType = (header(req, 'content-type') ?? '').toLowerCase();
     if (!contentType.startsWith('application/json')) {
@@ -275,6 +371,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     // Alati koji se smiju slati modelu: registrovani, i u listi enabledTools (ako je poslata).
     // Nepoznata imena se ignorišu; loguje se samo broj odbačenih.
     const attachmentIds = body.attachments ?? [];
+    // Prilozi uz korisničku poruku: moraju biti vlastiti, inače se zahtjev odbija prije modela.
+    const linkIds = body.attachmentIds ?? [];
+    if (linkIds.length > 0 && !ownsAll(user.id, linkIds)) return reply(res, 404, { error: 'not_found' }, cors);
     const hist = deps.history;
     const persist = hist !== undefined && body.conversationId !== undefined && body.userMessageId !== undefined && body.assistantMessageId !== undefined;
     if (persist && hist) {
@@ -282,7 +381,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const owner = hist.ownerOf(body.conversationId as string);
       if (owner !== null && owner !== user.id) return reply(res, 404, { error: 'not_found' }, cors);
     }
-    const toolset = deps.toolsFor ? deps.toolsFor({ attachmentIds }) : tools;
+    const toolset = deps.toolsFor ? deps.toolsFor({ attachmentIds, userId: user.id }) : tools;
     let allowed = toolset;
     if (body.enabledTools !== undefined) {
       const known = new Set(toolset.map((t) => t.name));
@@ -339,7 +438,13 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (webOn) messages.unshift({ role: 'system', content: webSystemNote(now()) });
     // Prilozi razgovora: uputa samo kad je alat uključen i razgovor ima priloge.
     if (toolsOn && allowed.some((t) => t.name === 'search_attachment') && attachmentIds.length > 0) {
-      messages.unshift({ role: 'system', content: ATTACHMENT_NOTE });
+      // Uz uputu ide lista priloga sa id-jevima: alati traže attachment_id, a model ga ne zna bez ove liste.
+      const listed = attachmentIds
+        .map((id) => (deps.attachments ? deps.attachments.describe(user.id, id) : null))
+        .filter((info): info is NonNullable<typeof info> => info !== null)
+        .map((info) => `- id ${info.id}: ${info.name} (${info.kind}, ${info.units} ${info.kind === 'pdf' ? 'str.' : 'redova'})`);
+      const content = listed.length > 0 ? `${ATTACHMENT_NOTE}\nPrilozi ovog razgovora (u alatima koristi ove id-jeve):\n${listed.join('\n')}` : ATTACHMENT_NOTE;
+      messages.unshift({ role: 'system', content });
     }
     const toolSchemas = toolsOn
       ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
@@ -359,6 +464,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         const lastUser = [...body.messages].reverse().find((m) => m.role === 'user');
         hist.ensureConversation(user.id, convId, Date.now());
         hist.insertUserMessage(user.id, convId, body.userMessageId as string, lastUser?.content ?? '', Date.now());
+        if (linkIds.length > 0) hist.linkAttachments(user.id, body.userMessageId as string, linkIds);
       } catch (err) {
         log(`HIST write_failed user ${err instanceof Error ? err.name : 'error'}`);
       }
@@ -663,9 +769,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       }
       const items = parseMessageBatch(parseJsonOrNull(raw));
       if (!items) return reply(res, 400, { error: 'invalid_request' }, cors);
+      // Prilozi uz poruke moraju biti vlastiti. Ako neki nije, odbija se cijeli zahtjev (bez upisa).
+      const wanted = [...new Set(items.flatMap((it) => it.attachmentIds ?? []))];
+      if (wanted.length > 0 && !ownsAll(user.id, wanted)) return reply(res, 404, { error: 'not_found' }, cors);
       const result = hist.upsertMessages(user.id, batch[1], items, Date.now());
       if (result === 'not_found') return reply(res, 409, { error: 'conversation.not_found' }, cors);
       if (result === 'foreign') return reply(res, 404, { error: 'not_found' }, cors);
+      for (const it of items) {
+        if (it.attachmentIds !== undefined) hist.linkAttachments(user.id, it.id, it.attachmentIds);
+      }
       return reply(res, 200, { ok: true, count: items.length }, cors);
     }
 
@@ -685,7 +797,14 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const limit = intParam('limit', 100);
       if (limit === null || limit < 1) return reply(res, 400, { error: 'invalid_request' }, cors);
       const messages = hist.listMessages(user.id, id, limit);
-      return messages === null ? reply(res, 404, { error: 'not_found' }, cors) : reply(res, 200, { messages }, cors);
+      if (messages === null) return reply(res, 404, { error: 'not_found' }, cors);
+      // Prilozi uz poruke: samo meta podaci (ime, vrsta, veličina), nikad tekst priloga.
+      const links = hist.attachmentLinks(user.id, id);
+      const withAttachments = (messages as { id: string }[]).map((msg) => ({
+        ...msg,
+        attachments: (links.get(msg.id) ?? []).map((aid) => attachmentMeta(user.id, aid)).filter((x) => x !== null),
+      }));
+      return reply(res, 200, { messages: withAttachments }, cors);
     }
 
     if (method === 'DELETE') {
@@ -754,6 +873,11 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       log('AUTH login_fail');
       return reply(res, 401, { error: 'auth.invalid_credentials' }, cors);
     }
+    if (result.kind === 'disabled') {
+      // Ista provjera lozinke kao za svaki račun; poruka kaže samo da račun nije aktivan.
+      log('AUTH login_disabled');
+      return reply(res, 403, { error: 'auth.disabled' }, cors);
+    }
     log(`AUTH login_ok user=${result.user.id}`);
     return reply(
       res,
@@ -781,7 +905,121 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     const store = deps.accounts;
     const user = store ? resolveSession(store, bearerToken(header(req, 'authorization')) ?? '') : null;
     if (!user) return reply(res, 401, { error: 'unauthorized' }, cors);
-    return reply(res, 200, { user: { id: user.id, email: user.email, is_admin: user.isAdmin } }, cors);
+    // Polja profila dolaze sa servera; "role" je uz postojeći "is_admin" radi kompatibilnosti.
+    const profile = store?.profileOf(user.id);
+    const role = user.isAdmin ? 'admin' : 'user';
+    return reply(
+      res,
+      200,
+      {
+        user: {
+          id: user.id,
+          email: user.email,
+          is_admin: user.isAdmin,
+          role,
+          full_name: profile?.full_name ?? null,
+          nickname: profile?.nickname ?? null,
+          has_avatar: profile?.has_avatar ?? false,
+          language: profile?.language ?? 'bs',
+        },
+      },
+      cors
+    );
+  }
+
+  // PATCH /auth/profile: ime i nadimak (oba opciona). Prazan string briše vrijednost.
+  async function handleProfile(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (req.method !== 'PATCH') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'PATCH', ...cors });
+    }
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    let raw: string;
+    try {
+      raw = await readBody(req, 2048);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const body = parseJsonOrNull(raw) as Record<string, unknown> | null;
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return reply(res, 400, { error: 'invalid_request' }, cors);
+    const patch: { fullName?: string | null; nickname?: string | null } = {};
+    // Jezik se provjerava zajedno sa ostalim poljima, pa se ništa ne upisuje ako neko polje nije ispravno.
+    if (body.language !== undefined && !isLanguage(body.language)) {
+      return reply(res, 400, { error: 'invalid_request', field: 'language', reason: 'language' }, cors);
+    }
+    if (body.full_name !== undefined) {
+      const r = normalizeField(body.full_name, NAME_MAX_CHARS);
+      if (!r.ok) return reply(res, 400, { error: 'invalid_request', field: 'full_name', reason: r.reason }, cors);
+      patch.fullName = r.value;
+    }
+    if (body.nickname !== undefined) {
+      const r = normalizeField(body.nickname, NICKNAME_MAX_CHARS);
+      if (!r.ok) return reply(res, 400, { error: 'invalid_request', field: 'nickname', reason: r.reason }, cors);
+      patch.nickname = r.value;
+    }
+    deps.accounts.updateProfile(user.id, patch);
+    if (isLanguage(body.language)) deps.accounts.setLanguage(user.id, body.language);
+    const profile = deps.accounts.profileOf(user.id);
+    return reply(res, 200, { full_name: profile?.full_name ?? null, nickname: profile?.nickname ?? null, has_avatar: profile?.has_avatar ?? false, language: profile?.language ?? 'bs' }, cors);
+  }
+
+  // PUT /auth/avatar: sirovo tijelo slike (JPEG ili PNG, do 256 KB). Tip se provjerava po zaglavlju.
+  // GET /auth/avatar: slika vlastitog profila, ili 404.
+  async function handleAvatar(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      req.resume();
+      const avatar = deps.accounts.getAvatar(user.id);
+      if (!avatar) return reply(res, 404, { error: 'not_found' }, cors);
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        ...cors,
+        'Content-Type': avatar.type,
+        'Content-Length': String(avatar.data.length),
+        'Cache-Control': 'private, no-cache',
+      });
+      res.end(req.method === 'HEAD' ? undefined : avatar.data);
+      return 200;
+    }
+    if (req.method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, PUT, HEAD', ...cors });
+    }
+    let data: Buffer;
+    try {
+      data = await readRawBody(req, AVATAR_MAX_BYTES);
+    } catch {
+      return reply(res, 413, { error: 'too_large' }, cors);
+    }
+    const type = detectImageType(data);
+    if (!type) return reply(res, 415, { error: 'unsupported_type' }, cors);
+    deps.accounts.setAvatar(user.id, type, data);
+    return reply(res, 200, { has_avatar: true }, cors);
+  }
+
+  // Sirovo tijelo do zadate veličine (za slike). Prekoračenje odbija prije čitanja cijelog tijela.
+  function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks: Buffer[] = [];
+      let tooLarge = false;
+      req.on('data', (chunk: Buffer) => {
+        // Prevelik zahtjev: odbaci dalje bajtove, ali ne prekidaj vezu (klijent mora dobiti odgovor 413).
+        if (tooLarge) return;
+        size += chunk.length;
+        if (size > limit) {
+          tooLarge = true;
+          chunks.length = 0;
+          reject(new Error('too_large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (!tooLarge) resolve(Buffer.concat(chunks));
+      });
+      req.on('error', reject);
+    });
   }
 
   async function handleConfirm(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<number> {
@@ -836,7 +1074,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     // Rute poruka (sinkronizacija) imaju veću granicu (1 MB), ostale po ruti.
     const isMessageRoute = path.startsWith('/conversations/') && path.includes('/messages');
     const limit =
-      route?.limit === 'chat'
+      path === '/auth/avatar'
+        ? AVATAR_MAX_BYTES + 1024
+        : route?.limit === 'chat'
         ? config.chatMaxBodyBytes
         : route?.limit === 'upload'
           ? config.uploadMaxBodyBytes
@@ -846,7 +1086,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     const contentLength = Number(header(req, 'content-length') ?? '0');
     if (Number.isFinite(contentLength) && contentLength > limit) {
       req.resume();
-      return reply(res, 413, { error: 'payload_too_large' }, cors);
+      // Prilozi imaju svoj kod, da aplikacija prikaže veličinu, a ne grešku mreže.
+      return reply(res, 413, { error: path === '/upload' ? 'too_large' : 'payload_too_large' }, cors);
     }
 
     // 5) Sesija za sve rute osim javnih (zdravlje i prijava). SERVER_TOKEN se ovdje NE prihvata.
@@ -863,6 +1104,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (path === '/auth/login') return handleLogin(req, res, cors);
     if (path === '/auth/logout') return handleLogout(req, res, cors);
     if (path === '/auth/me') return handleMe(req, res, cors);
+    if (path === '/auth/profile') return handleProfile(req, res, cors, user as ResolvedUser);
+    if (path === '/auth/avatar') return handleAvatar(req, res, cors, user as ResolvedUser);
+    if (path === '/admin/users' || path.startsWith('/admin/users/')) return handleAdminUsers(req, res, cors, user as ResolvedUser, path);
     if (path === '/conversations' || path.startsWith('/conversations/')) {
       return handleConversations(req, res, cors, user as ResolvedUser, method, path);
     }
@@ -873,7 +1117,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         req.resume();
         return reply(res, 503, { error: 'attachments_disabled' }, cors);
       }
-      const r = await readUpload(req, deps.attachments);
+      const r = await readUpload(req, deps.attachments, (user as ResolvedUser).id);
       return reply(res, r.status, r.body, cors);
     }
     const attachmentPath = /^\/attachments\/(\d{1,12})$/.exec(path);
@@ -883,7 +1127,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'DELETE', ...cors });
       }
       if (!deps.attachments) return reply(res, 503, { error: 'attachments_disabled' }, cors);
-      const removed = deps.attachments.delete(Number(attachmentPath[1]));
+      const attachmentId = Number(attachmentPath[1]);
+      const removed = deps.attachments.deleteOwned((user as ResolvedUser).id, attachmentId);
+      if (removed) deps.history?.unlinkAttachment((user as ResolvedUser).id, attachmentId);
       return removed ? reply(res, 200, { ok: true }, cors) : reply(res, 404, { error: 'not_found' }, cors);
     }
 

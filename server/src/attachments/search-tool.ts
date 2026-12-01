@@ -5,11 +5,16 @@ import type { AttachmentStore } from './store.js';
 export const ATTACHMENT_RESULT_MAX_CHARS = 4000;
 const TOP_K_MAX = 5;
 
-export function createSearchAttachmentTool(store: AttachmentStore, attachmentIds: number[], log: (line: string) => void): Tool {
+export function createSearchAttachmentTool(
+  store: AttachmentStore,
+  ownerId: number,
+  attachmentIds: number[],
+  log: (line: string) => void
+): Tool {
   return {
     name: 'search_attachment',
     description:
-      'Pretraži priloge (PDF i CSV) ovog razgovora po riječima. Vraća dijelove sa oznakom stranice (str. N) ili reda (red N). ' +
+      'Pretraži priloge (PDF, CSV, XLSX) ovog razgovora po riječima. Vraća dijelove sa oznakom stranice (str. N), reda (red N) ili lista. ' +
       'Odgovaraj iz dijelova i navedi stranicu ili red. Ako nema poklapanja, reci da nisi našao odgovor u prilogu.',
     parameters: {
       type: 'object',
@@ -35,7 +40,7 @@ export function createSearchAttachmentTool(store: AttachmentStore, attachmentIds
         else idNote = 'attachment_id nije prilog ovog razgovora; pretraga je kroz sve priloge.';
       }
       if (ids.length === 0) return { ok: true, result: { results: [], note: 'Razgovor nema priloga.' } };
-      const hits = store.search(ids, query, topK);
+      const hits = store.search(ownerId, ids, query, topK);
       log(`ATTACH search hits=${hits.length}`);
       if (hits.length === 0) {
         return { ok: true, result: { results: [], note: 'Nema poklapanja u prilozima.', ...(idNote ? { napomena: idNote } : {}) } };

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { activeToolNames, attachmentsSentToModel, buildToolRequest, SERVER_TOOL_NAME } from '@/chat/tools-state';
-import { attachErrorKey, checkPickedFile, formatBytes, messageLength, unitsLabel } from '@/chat/attachments-state';
+import { attachErrorKey, attachErrorText, checkPickedFile, formatBytes, messageLength, unitsLabel } from '@/chat/attachments-state';
 
 describe('dozvoljeni fajlovi', () => {
   it('PDF i CSV su dozvoljeni, a drugi tipovi nisu', () => {
@@ -8,6 +8,8 @@ describe('dozvoljeni fajlovi', () => {
     expect(checkPickedFile('text/csv', 1000)).toEqual({ ok: true, kind: 'csv' });
     expect(checkPickedFile('text/plain', 1000)).toEqual({ ok: true, kind: 'csv' });
     expect(checkPickedFile('application/vnd.openxmlformats', 1000)).toEqual({ ok: false, reason: 'type' });
+    expect(checkPickedFile('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 1000)).toEqual({ ok: true, kind: 'xlsx' });
+    expect(checkPickedFile('text/comma-separated-values', 1000)).toEqual({ ok: true, kind: 'csv' });
   });
 
   it('fajl veći od 10 MB se odbija prije slanja', () => {
@@ -31,12 +33,15 @@ describe('greške i prikaz', () => {
   it('svaka greška servera ima ključ prijevoda', () => {
     expect(attachErrorKey('no_text')).toBe('attachErrNoText');
     expect(attachErrorKey('too_many_pages')).toBe('attachErrTooManyPages');
+    expect(attachErrorKey('xlsx_invalid')).toBe('attachErrXlsxInvalid');
+    expect(attachErrorKey('too_many_sheets')).toBe('attachErrTooManySheets');
     expect(attachErrorKey('nesto_novo')).toBe('attachErrGeneric');
   });
 
   it('stranice za PDF, redovi za CSV; veličina u KB ili MB', () => {
     expect(unitsLabel('pdf', 10)).toEqual({ key: 'attachUnitsPages', count: 10 });
     expect(unitsLabel('csv', 500)).toEqual({ key: 'attachUnitsRows', count: 500 });
+    expect(unitsLabel('xlsx', 120)).toEqual({ key: 'attachUnitsRows', count: 120 });
     expect(formatBytes(9565)).toBe('9 KB');
     expect(formatBytes(25 * 1024 * 1024)).toBe('25.0 MB');
   });
@@ -59,5 +64,17 @@ describe('alat pretraga priloga', () => {
 
   it('isključen glavni prekidač alata: ni prilozi se ne šalju', () => {
     expect(attachmentsSentToModel(false, true, [], 1)).toBe(false);
+  });
+});
+
+describe('attachErrorText', () => {
+  const t = (key: string) => `[${key}]`;
+  it('isteklo vrijeme i greška mreže imaju različite poruke', () => {
+    expect(attachErrorText({ code: 'timeout' }, t as never)).toBe('[attachErrTimeout]');
+    expect(attachErrorText({ code: 'network' }, t as never)).toBe('[attachErrNetwork]');
+  });
+  it('nepoznata greška servera prikazuje kod servera, a poznata nema kod', () => {
+    expect(attachErrorText({ code: 'server_error', detail: 'neki_kod' }, t as never)).toBe('[attachErrGeneric] (neki_kod)');
+    expect(attachErrorText({ code: 'too_large' }, t as never)).toBe('[attachErrTooLarge]');
   });
 });

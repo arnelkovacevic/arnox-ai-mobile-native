@@ -54,3 +54,34 @@ export function chunkRows(header: string[] | null, rows: string[][], firstLine: 
   }
   return out;
 }
+
+// XLSX: dijelovi jednog lista; oznaka sadrži naziv lista (npr. "Plan: red 12").
+export function chunkSheet(sheet: string, header: string[] | null, rows: string[][], lineNumbers: number[]): Chunk[] {
+  const lines = rows.map((r, i) => {
+    // Prazne ćelije se preskaču (inače tekst puni "; : ; :" umjesto sadržaja).
+    const body = header
+      ? r.map((v, j) => (v === '' ? null : `${header[j] ?? `kolona ${j + 1}`}: ${v}`)).filter((x) => x !== null).join('; ')
+      : r.filter((v) => v !== '').join(' | ');
+    return { line: lineNumbers[i], text: `red ${lineNumbers[i]}: ${body}` };
+  });
+  const out: Chunk[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    let len = 0;
+    let j = i;
+    while (j < lines.length && (j === i || len + lines[j].text.length + 1 <= CHUNK_CHARS)) {
+      len += lines[j].text.length + 1;
+      j++;
+    }
+    const group = lines.slice(i, j);
+    const first = group[0].line;
+    const last = group[group.length - 1].line;
+    out.push({
+      locator: `${sheet}: ${first === last ? `red ${first}` : `redovi ${first}–${last}`}`,
+      text: group.map((g) => g.text).join('\n'),
+    });
+    if (j >= lines.length) break;
+    i = Math.max(i + 1, j - 1);
+  }
+  return out;
+}

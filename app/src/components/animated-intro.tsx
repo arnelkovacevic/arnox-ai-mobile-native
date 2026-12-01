@@ -2,7 +2,7 @@
 // rastvaraju riječ po riječ (ista pet rečenica), i staklena pilula "Počni". Boje dolaze iz teme
 // (naglasak). Ako je u sistemu uključeno "smanji kretanje", orbite miruju i prelazi su kraći.
 import { memo, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   interpolate,
@@ -41,7 +41,8 @@ function Word({ word, index, count, enter, styles }: {
   return <Animated.Text style={[styles.word, style]}>{word}</Animated.Text>;
 }
 
-function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
+// busy: dugme prikazuje spinner umjesto teksta (dok se provjerava prijava i dok se ne uđe u aplikaciju).
+function AnimatedIntroBase({ onStart, busy = false }: { onStart: () => void; busy?: boolean }) {
   const { colors, scheme } = useTheme();
   const { tList, t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -108,9 +109,9 @@ function AnimatedIntroBase({ onStart }: { onStart: () => void }) {
       </View>
 
       <Animated.View style={[styles.buttonWrap, buttonStyle]}>
-        <Pressable onPress={onStart} accessibilityRole="button" accessibilityLabel={t('start')}>
+        <Pressable onPress={onStart} disabled={busy} accessibilityRole="button" accessibilityLabel={t('start')} accessibilityState={{ busy }}>
           <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={styles.pill}>
-            <Text style={styles.pillText}>{t('start')}</Text>
+            {busy ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.pillText}>{t('start')}</Text>}
           </BlurView>
         </Pressable>
       </Animated.View>

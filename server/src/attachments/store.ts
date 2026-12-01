@@ -1,11 +1,19 @@
 // Baza priloga na serveru (ugrađeni SQLite, node:sqlite). Tekst i dijelovi su samo u bazi.
+// Svaki prilog pripada korisniku (owner_user_id); sve čitanje i pretraga filtriraju po vlasniku.
 // Pretraga je FTS5 po riječima (bez vektora). Migracije se prate kroz PRAGMA user_version.
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Chunk } from './chunk.js';
 
-const MIGRATIONS: { version: number; sql: string }[] = [
+interface Migration {
+  version: number;
+  sql: string;
+  // Rebuild tabele sa vezama: foreign_keys se mora isključiti van transakcije.
+  fkOff?: boolean;
+}
+
+const MIGRATIONS: Migration[] = [
   {
     version: 1,
     sql: `
@@ -28,13 +36,52 @@ CREATE INDEX idx_attachment_chunks_att ON attachment_chunks (attachment_id);
 CREATE VIRTUAL TABLE attachment_fts USING fts5(text, chunk_id UNINDEXED);
 `,
   },
+  {
+    // XLSX, vlasnik priloga, sažetak za alat describe_attachment i jedinice (stranice, redovi) za read_rows/read_pages.
+    // Stari prilozi nemaju vlasnika (NULL), pa ih niko ne vidi dok se ne dodijele.
+    version: 2,
+    fkOff: true,
+    sql: `
+CREATE TABLE attachments_v2 (
+  id INTEGER PRIMARY KEY NOT NULL,
+  owner_user_id INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv', 'xlsx')),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
+);
+INSERT INTO attachments_v2 (id, owner_user_id, kind, name, size, units, created_at)
+  SELECT id, NULL, kind, name, size, units, created_at FROM attachments;
+DROP TABLE attachments;
+ALTER TABLE attachments_v2 RENAME TO attachments;
+CREATE INDEX idx_attachments_owner ON attachments (owner_user_id);
+CREATE TABLE attachment_units (
+  attachment_id INTEGER NOT NULL REFERENCES attachments (id) ON DELETE CASCADE,
+  sheet TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (attachment_id, sheet, n)
+);
+`,
+  },
 ];
 
 export interface AttachmentMeta {
-  kind: 'pdf' | 'csv';
+  ownerId: number;
+  kind: 'pdf' | 'csv' | 'xlsx';
   name: string;
   size: number;
-  units: number; // broj stranica (PDF) ili redova (CSV)
+  units: number; // broj stranica (PDF), redova (CSV) ili ukupno redova (XLSX)
+  summary: unknown; // kratak sažetak za describe_attachment (bez punog teksta)
+}
+
+// Jedinica priloga: stranica (PDF, sheet je prazan), red CSV-a (sheet prazan) ili red lista (XLSX).
+export interface UnitRow {
+  sheet: string;
+  n: number;
+  text: string;
 }
 
 export interface SearchHit {
@@ -42,6 +89,15 @@ export interface SearchHit {
   attachmentName: string;
   locator: string;
   text: string;
+}
+
+export interface AttachmentInfo {
+  id: number;
+  kind: 'pdf' | 'csv' | 'xlsx';
+  name: string;
+  size: number;
+  units: number;
+  summary: unknown;
 }
 
 export class AttachmentStore {
@@ -58,6 +114,7 @@ export class AttachmentStore {
     const current = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
     for (const m of MIGRATIONS) {
       if (m.version <= current) continue;
+      if (m.fkOff) this.db.exec('PRAGMA foreign_keys = OFF;');
       this.db.exec('BEGIN;');
       try {
         this.db.exec(m.sql);
@@ -66,16 +123,18 @@ export class AttachmentStore {
       } catch (err) {
         this.db.exec('ROLLBACK;');
         throw err;
+      } finally {
+        if (m.fkOff) this.db.exec('PRAGMA foreign_keys = ON;');
       }
     }
   }
 
-  insert(meta: AttachmentMeta, chunks: Chunk[]): number {
+  insert(meta: AttachmentMeta, chunks: Chunk[], units: UnitRow[]): number {
     this.db.exec('BEGIN;');
     try {
       const res = this.db
-        .prepare('INSERT INTO attachments (kind, name, size, units) VALUES (?, ?, ?, ?)')
-        .run(meta.kind, meta.name, meta.size, meta.units);
+        .prepare('INSERT INTO attachments (owner_user_id, kind, name, size, units, summary_json) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(meta.ownerId, meta.kind, meta.name, meta.size, meta.units, JSON.stringify(meta.summary));
       const id = Number(res.lastInsertRowid);
       const insChunk = this.db.prepare('INSERT INTO attachment_chunks (attachment_id, seq, locator, text) VALUES (?, ?, ?, ?)');
       const insFts = this.db.prepare('INSERT INTO attachment_fts (text, chunk_id) VALUES (?, ?)');
@@ -83,6 +142,8 @@ export class AttachmentStore {
         const r = insChunk.run(id, seq, c.locator, c.text);
         insFts.run(c.text, Number(r.lastInsertRowid));
       });
+      const insUnit = this.db.prepare('INSERT INTO attachment_units (attachment_id, sheet, n, text) VALUES (?, ?, ?, ?)');
+      for (const u of units) insUnit.run(id, u.sheet, u.n, u.text);
       this.db.exec('COMMIT;');
       return id;
     } catch (err) {
@@ -91,18 +152,45 @@ export class AttachmentStore {
     }
   }
 
-  exists(id: number): boolean {
-    return this.db.prepare('SELECT 1 FROM attachments WHERE id = ?').get(id) !== undefined;
+  // Id-jevi iz skupa koji pripadaju korisniku (tuđi i nepostojeći se ne vraćaju).
+  ownedAmong(ownerId: number, ids: number[]): number[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(`SELECT id FROM attachments WHERE owner_user_id = ? AND id IN (${placeholders})`)
+      .all(ownerId, ...ids) as { id: number }[];
+    return rows.map((r) => Number(r.id));
   }
 
-  // Briše prilog i njegov tekst iz baze (bez fajla na disku: tekst je samo u bazi).
-  delete(id: number): boolean {
+  // Prilog samo ako pripada korisniku. Tuđi i nepostojeći daju isto: null.
+  describe(ownerId: number, id: number): AttachmentInfo | null {
+    const row = this.db
+      .prepare('SELECT id, kind, name, size, units, summary_json AS summary FROM attachments WHERE id = ? AND owner_user_id = ?')
+      .get(id, ownerId) as { id: number; kind: 'pdf' | 'csv' | 'xlsx'; name: string; size: number; units: number; summary: string } | undefined;
+    if (!row) return null;
+    return { id: row.id, kind: row.kind, name: row.name, size: row.size, units: row.units, summary: JSON.parse(row.summary) as unknown };
+  }
+
+  // Jedinice u rasponu (od..do), za jedan list (XLSX) ili prazan naziv (PDF i CSV). Najviše `limit` redova.
+  readUnits(ownerId: number, id: number, sheet: string, from: number, to: number, limit: number): { n: number; text: string }[] {
+    return this.db
+      .prepare(
+        `SELECT u.n AS n, u.text AS text FROM attachment_units u
+           JOIN attachments a ON a.id = u.attachment_id
+          WHERE u.attachment_id = ? AND a.owner_user_id = ? AND u.sheet = ? AND u.n BETWEEN ? AND ?
+          ORDER BY u.n ASC LIMIT ?`
+      )
+      .all(id, ownerId, sheet, from, to, limit) as unknown as { n: number; text: string }[];
+  }
+
+  // Briše prilog korisnika i njegov tekst iz baze (bez fajla na disku: tekst je samo u bazi).
+  deleteOwned(ownerId: number, id: number): boolean {
     this.db.exec('BEGIN;');
     try {
       this.db
-        .prepare('DELETE FROM attachment_fts WHERE chunk_id IN (SELECT id FROM attachment_chunks WHERE attachment_id = ?)')
-        .run(id);
-      const res = this.db.prepare('DELETE FROM attachments WHERE id = ?').run(id);
+        .prepare('DELETE FROM attachment_fts WHERE chunk_id IN (SELECT c.id FROM attachment_chunks c JOIN attachments a ON a.id = c.attachment_id WHERE c.attachment_id = ? AND a.owner_user_id = ?)')
+        .run(id, ownerId);
+      const res = this.db.prepare('DELETE FROM attachments WHERE id = ? AND owner_user_id = ?').run(id, ownerId);
       this.db.exec('COMMIT;');
       return Number(res.changes) > 0;
     } catch (err) {
@@ -111,25 +199,46 @@ export class AttachmentStore {
     }
   }
 
-  // Pretraga po riječima kroz zadane priloge. Riječi su samo slova i brojevi (nema FTS sintakse od korisnika).
-  search(attachmentIds: number[], query: string, topK: number): SearchHit[] {
+  // Pretraga po riječima kroz zadane priloge korisnika. Riječi su samo slova i brojevi (nema FTS sintakse od korisnika).
+  search(ownerId: number, attachmentIds: number[], query: string, topK: number): SearchHit[] {
     if (attachmentIds.length === 0) return [];
     const terms = (query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? []).slice(0, 12);
     if (terms.length === 0) return [];
     const match = terms.map((t) => `"${t}"*`).join(' OR ');
     const placeholders = attachmentIds.map(() => '?').join(',');
-    const rows = this.db
+    return this.db
       .prepare(
         `SELECT c.attachment_id AS attachmentId, a.name AS attachmentName, c.locator AS locator, c.text AS text
            FROM attachment_fts f
            JOIN attachment_chunks c ON c.id = f.chunk_id
            JOIN attachments a ON a.id = c.attachment_id
-          WHERE attachment_fts MATCH ? AND c.attachment_id IN (${placeholders})
+          WHERE attachment_fts MATCH ? AND a.owner_user_id = ? AND c.attachment_id IN (${placeholders})
           ORDER BY bm25(attachment_fts)
           LIMIT ?`
       )
-      .all(match, ...attachmentIds, topK) as unknown as SearchHit[];
-    return rows;
+      .all(match, ownerId, ...attachmentIds, topK) as unknown as SearchHit[];
+  }
+
+  // Broj priloga vlasnika (za prikaz prije i poslije brisanja računa).
+  countForOwner(ownerId: number): number {
+    const row = this.db.prepare('SELECT COUNT(*) AS c FROM attachments WHERE owner_user_id = ?').get(ownerId) as { c: number };
+    return Number(row.c);
+  }
+
+  // Briše sve priloge korisnika (tekst, dijelovi i jedinice), u jednoj transakciji. Vraća broj priloga.
+  deleteAllForOwner(ownerId: number): number {
+    this.db.exec('BEGIN;');
+    try {
+      this.db
+        .prepare('DELETE FROM attachment_fts WHERE chunk_id IN (SELECT c.id FROM attachment_chunks c JOIN attachments a ON a.id = c.attachment_id WHERE a.owner_user_id = ?)')
+        .run(ownerId);
+      const res = this.db.prepare('DELETE FROM attachments WHERE owner_user_id = ?').run(ownerId);
+      this.db.exec('COMMIT;');
+      return Number(res.changes);
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   close(): void {
