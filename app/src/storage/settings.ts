@@ -170,3 +170,14 @@ export function clearLegacyProfile(): void {
     persist(key, null);
   }
 }
+
+// Keš postavki alata (Postavke → Alati) za meni "+" i rad bez veze. Čuva se kao JSON u lokalnoj bazi.
+const KEY_TOOL_SETTINGS = 'tools.settings';
+export function getToolSettingsCache(): string | null {
+  return cache.get(KEY_TOOL_SETTINGS) ?? null;
+}
+
+export function setToolSettingsCache(json: string): void {
+  cache.set(KEY_TOOL_SETTINGS, json);
+  persist(KEY_TOOL_SETTINGS, json);
+}

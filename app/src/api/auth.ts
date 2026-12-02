@@ -68,6 +68,8 @@ export async function login(rawUrl: string, email: string, password: string): Pr
 export async function me(rawUrl: string, token: string): Promise<SessionUser | null> {
   const res = await call(`${baseOf(rawUrl)}/auth/me`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
   if (res.status === 401) return null;
+  // Previše zahtjeva nije greška servera: prijava prikazuje poruku o limitu, a sesija ostaje.
+  if (res.status === 429) throw new AuthApiError('rate_limited');
   if (!res.ok) throw new AuthApiError('server');
   const body = (await res.json()) as { user?: { id?: unknown; email?: unknown; is_admin?: unknown } };
   if (typeof body.user?.email !== 'string') throw new AuthApiError('server');

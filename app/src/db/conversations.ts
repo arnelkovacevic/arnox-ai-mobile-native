@@ -33,6 +33,8 @@ export interface ListedConversation {
 
 export interface MessageMeta {
   model?: string;
+  // Status odgovora sa servera (complete, stopped, error, timeout).
+  status?: string;
   totalMs?: number;
   loadMs?: number | null;
   promptEvalMs?: number | null;
@@ -140,6 +142,17 @@ export async function updateSyncedConversation(
 }
 
 // Poruka sa servera: dodaje se ako ne postoji (po UUID-u).
+// Sadržaj asistentove poruke sa servera (djelimičan dok posao radi, pa konačan). Ne skraćuje lokalni tekst.
+export async function updateSyncedMessageContent(db: DbQuery, uuid: string, content: string, meta: MessageMeta | null): Promise<void> {
+  await db.runAsync(
+    'UPDATE messages SET content = ?, meta = ? WHERE uuid = ? AND length(content) < length(?)',
+    content,
+    meta ? JSON.stringify(meta) : null,
+    uuid,
+    content
+  );
+}
+
 export async function insertSyncedMessage(
   db: DbQuery,
   conversationId: number,
@@ -316,17 +329,34 @@ export async function addMessage(
   meta: MessageMeta | null = null,
   uuid: string | null = null
 ): Promise<number> {
-  const res = await db.runAsync(
-    'INSERT INTO messages (conversation_id, role, content, meta, uuid) VALUES (?, ?, ?, ?, ?)',
-    conversationId,
-    role,
-    content,
-    meta ? JSON.stringify(meta) : null,
-    uuid
-  );
+  // Poruka sa istim UUID-om može već postojati (sinhronizacija je dodala djelimičan odgovor sa servera dok je
+  // odgovor još nastajao). Tada se samo osvježava sadržaj, pa ne nastaje duplikat ni greška.
+  let id: number;
+  if (uuid !== null) {
+    await db.runAsync(
+      'INSERT INTO messages (conversation_id, role, content, meta, uuid) VALUES (?, ?, ?, ?, ?) ON CONFLICT(uuid) WHERE uuid IS NOT NULL DO UPDATE SET content = excluded.content, meta = excluded.meta',
+      conversationId,
+      role,
+      content,
+      meta ? JSON.stringify(meta) : null,
+      uuid
+    );
+    const row = await db.getAllAsync<{ id: number }>('SELECT id FROM messages WHERE uuid = ?', uuid);
+    id = Number(row[0]?.id);
+  } else {
+    const res = await db.runAsync(
+      'INSERT INTO messages (conversation_id, role, content, meta, uuid) VALUES (?, ?, ?, ?, ?)',
+      conversationId,
+      role,
+      content,
+      meta ? JSON.stringify(meta) : null,
+      null
+    );
+    id = Number(res.lastInsertRowId);
+  }
   // Vrijeme u milisekundama (JS), da razgovori u istoj sekundi ostanu sortirani.
   await db.runAsync('UPDATE conversations SET updated_at = ? WHERE id = ?', Date.now(), conversationId);
-  return res.lastInsertRowId;
+  return id;
 }
 
 // Ručno preimenovanje: naslov se više ne mijenja automatski.

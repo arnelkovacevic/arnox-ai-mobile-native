@@ -141,12 +141,18 @@ export class HistoryStore {
     const safe = Math.min(Math.max(1, limit), MAX_MESSAGES_LIMIT);
     const rows = this.db
       .prepare(
-        `SELECT id, role, content, thinking, status, model, meta_json, created_at FROM (
+        `SELECT m.id, m.role, m.content, m.thinking, m.status, m.model, m.meta_json, m.created_at,
+           (SELECT j.status FROM jobs j WHERE j.message_id = m.id LIMIT 1) AS job_status
+         FROM (
            SELECT * FROM messages WHERE conversation_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?
-         ) ORDER BY created_at ASC`
+         ) m ORDER BY m.created_at ASC`
       )
-      .all(conversationId, userId, safe) as { meta_json: string | null }[];
-    return rows.map((r) => ({ ...r, meta: r.meta_json ? JSON.parse(r.meta_json) : null, meta_json: undefined }));
+      .all(conversationId, userId, safe) as { status: string; job_status: string | null; meta_json: string | null }[];
+    // Status poruke prati posao: istek vremena je "timeout", prekid pri restartu je "error" (vidi jobs).
+    return rows.map((r) => {
+      const status = r.job_status === 'timeout' ? 'timeout' : r.job_status === 'interrupted' ? 'error' : r.status;
+      return { ...r, status, job_status: undefined, meta: r.meta_json ? JSON.parse(r.meta_json) : null, meta_json: undefined };
+    });
   }
 
   // Brisanje vlastitog razgovora (poruke idu kaskadno). Upisuje se tombstone, da telefoni saznaju.
@@ -273,6 +279,27 @@ export class HistoryStore {
       )
       .run(messageId, conversationId, userId, content, now);
     this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?').run(now, conversationId, userId);
+  }
+
+  // Odgovor modela, upsert po id-ju: djelimičan tekst dok posao radi, pa konačan upis (complete, stopped ili error).
+  // Radi samo sadržaj te poruke. Upis je u transakciji.
+  saveAssistantMessage(userId: number, conversationId: string, messageId: string, msg: AssistantMessage, now: number): void {
+    this.db.exec('BEGIN;');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO messages (id, conversation_id, user_id, role, content, thinking, status, model, meta_json, created_at)
+           VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET content = excluded.content, thinking = excluded.thinking, status = excluded.status,
+             model = excluded.model, meta_json = excluded.meta_json`
+        )
+        .run(messageId, conversationId, userId, msg.content, msg.thinking, msg.status, msg.model, JSON.stringify(msg.meta), now);
+      this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ? AND user_id = ?').run(now, conversationId, userId);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   // Odgovor modela (complete, stopped ili error). Upis je u transakciji.

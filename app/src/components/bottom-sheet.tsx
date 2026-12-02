@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
+import { useKeyboardHeight } from '@/components/use-keyboard-height';
 
 interface Props {
   visible: boolean;
@@ -19,6 +20,8 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [dragY] = useState(() => new Animated.Value(0));
+  // Kad je tastatura otvorena, prozor se diže iznad nje i skraćuje se (sadržaj se skroluje).
+  const keyboardHeight = useKeyboardHeight();
 
   // Ulazak: prozor klizi odozdo kad se otvori (bez nativnog modala, pa nema zaključavanja ekrana).
   useEffect(() => {
@@ -74,7 +77,12 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
         <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="close">
           <BlurView intensity={35} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
         </Pressable>
-        <Animated.View style={[styles.sheet, { transform: [{ translateY: dragY }] }]}>
+        <Animated.View
+          style={[
+            styles.sheet,
+            { marginBottom: keyboardHeight, maxHeight: (Dimensions.get('window').height - keyboardHeight) * 0.88 },
+            { transform: [{ translateY: dragY }] },
+          ]}>
           <View {...pan.panHandlers}>
             <View style={styles.handle} />
             <View style={styles.header}>

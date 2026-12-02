@@ -18,6 +18,8 @@ export type FakeMode =
   | 'tools-web-cited'
   | 'tools-web-uncited'
   | 'tools-web-none'
+  | 'tools-web-bad-cite'
+  | 'claims-search'
   | 'tools-text'
   | 'tools-text-unknown'
   | 'tools-text-now'
@@ -98,9 +100,17 @@ export async function startFakeOllama(): Promise<FakeOllama> {
           if (mode === 'tools-web-cited') return lastRole === 'tool' ? text('Inter je pobijedio 2:1 [1].') : toolCall('web_search', { query: 'Inter Serie A' });
           if (mode === 'tools-web-uncited') return lastRole === 'tool' ? text('Inter je pobijedio 2:1.') : toolCall('web_search', { query: 'Inter Serie A' });
           if (mode === 'tools-web-none') return lastRole === 'tool' ? text('Nisam pronašao potvrdu u izvorima.') : toolCall('web_search', { query: 'Inter Serie A' });
+          // Izmišljen izvor: model navodi [3] kad pretraga ima samo jedan izvor.
+          if (mode === 'tools-web-bad-cite') return lastRole === 'tool' ? text('Inter je pobijedio 2:1 [3].') : toolCall('web_search', { query: 'Inter Serie A' });
           if (mode === 'tools-text') return lastRole === 'tool' ? text('Rezultat je 391.') : text('```json\n{"name":"calc","arguments":{"expression":"17 * 23"}}\n```');
           if (mode === 'tools-text-unknown') return text('{"name":"rm","arguments":{"path":"/"}}');
           if (mode === 'tools-text-now') return text('{"name":"now","arguments":{}}');
+        }
+        // Model tvrdi da je pretražio web, a nije pozvao alat.
+        if (mode === 'claims-search') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.end(JSON.stringify({ message: { role: 'assistant', content: 'Pretražio sam web i adresa je Piazzale Europa, 40.' }, done: true, eval_count: 2 }) + '\n');
+          return;
         }
         if (mode === 'chat-missing') return send(404, { error: "model 'x' not found" });
         if (mode === 'chat-error') return send(500, { error: 'boom' });

@@ -3,7 +3,6 @@
 // pretragom/alatima (uskoro) i nazivom modela. Dugi pritisak na korisničku poruku: uredi, obriši, riavvolgi.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   Image,
@@ -29,12 +28,20 @@ import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
 import { useAppDrawer } from '@/components/app-drawer';
-import { ToolCard } from '@/components/tool-card';
+import { StatusLine } from '@/components/status-line';
+import { ToolDetailProvider, ToolUsedRows } from '@/components/tool-used-rows';
+import { SourcesProvider } from '@/components/sources-sheet';
+import { statusTextKey } from '@/chat/status-state';
 import { ThinkingBlock } from '@/components/thinking-block';
 import { MessageDetails } from '@/components/message-details';
 import { MessageMenu, type MessageMenuItem } from '@/components/message-menu';
 import { MessageInput } from '@/components/message-input';
 import { PlusSheet } from '@/components/plus-sheet';
+import { getToolSettings, type ToolSettings } from '@/api/tools';
+import { lockedToolsFromSettings } from '@/chat/tools-state';
+import { getServerUrl, getToolSettingsCache, setToolSettingsCache } from '@/storage/settings';
+import { loadToken } from '@/storage/token';
+
 import { AttachmentStrip } from '@/components/attachment-strip';
 import { isPickInFlight, pickDocument } from '@/attachments/pickAttachment';
 import { checkPickedFile } from '@/chat/attachments-state';
@@ -42,6 +49,18 @@ import { ModelSheet } from '@/components/model-sheet';
 import { useActionSheet, useDialog, useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
 import { BlurView } from 'expo-blur';
+
+// Čitanje keša postavki alata (ako je oštećen, ignoriše se).
+function readToolSettingsCache(): ToolSettings | null {
+  const raw = getToolSettingsCache();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as ToolSettings;
+  } catch {
+    return null;
+  }
+}
+
 
 const logo = require('@/assets/images/logo.png');
 
@@ -64,13 +83,42 @@ export function ChatScreen({ chatId }: Props) {
   const [draft, setDraft] = useState('');
   const [showJump, setShowJump] = useState(false);
 
-  // Kad se otvori tastatura, posljednja poruka mora ostati iznad nje.
+  // Prikačenje poslane poruke: pri slanju se pamti da treba prikačiti korisnikovu poruku na vrh.
+  // Dok odgovor raste ispod nje, lista se ne skroluje na dno; tek kad zadnji red dođe blizu polja za unos, prati se opet.
+  const pendingPinRef = useRef(false);
+  const pinnedRef = useRef(false);
+  const viewportRef = useRef(0);
+  const offsetRef = useRef(0);
+  const AUTO_FOLLOW_GAP = 24;
+  // Prazan prostor na dnu liste dok je poruka prikačena: bez njega lista ne može da pomjeri poruku na vrh.
+  // Ukida se kad zadnji red odgovora dođe do polja za unos.
+  const [spacerOn, setSpacerOnState] = useState(false);
+  const spacerRef = useRef(false);
+  const [viewportH, setViewportH] = useState(0);
+  const setSpacer = (on: boolean) => {
+    spacerRef.current = on;
+    setSpacerOnState(on);
+  };
+  // Pozicioniranje poruke: tek kad se završi, računa se praćenje. Ako korisnik skroluje gore, praćenje se gasi.
+  const pinSettledRef = useRef(false);
+  const pinnedOffsetRef = useRef(0);
+  const followOffRef = useRef(false);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Kad se otvori tastatura, posljednja poruka mora ostati iznad nje (osim dok je poruka prikačena na vrh).
+  // Pri otvaranju i zatvaranju tastature zadnje poruke ostaju iznad polja za unos (osim dok je poruka prikačena).
   useEffect(() => {
-    const sub = Keyboard.addListener('keyboardDidShow', () => {
-      listRef.current?.scrollToEnd({ animated: true });
-    });
-    return () => sub.remove();
+    const onKeyboard = () => {
+      if (!spacerRef.current) listRef.current?.scrollToEnd({ animated: true });
+    };
+    const show = Keyboard.addListener('keyboardDidShow', onKeyboard);
+    const hide = Keyboard.addListener('keyboardDidHide', onKeyboard);
+    return () => {
+      show.remove();
+      hide.remove();
+    };
   }, []);
+
 
   const jumpToEnd = () => {
     listRef.current?.scrollToEnd({ animated: true });
@@ -158,9 +206,48 @@ export function ChatScreen({ chatId }: Props) {
       if (ok) await chat.removeAttachment(row);
     })();
   };
-  const { title, messages, phase, streamText, model, contextTokens, contextBudget, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools, toolsOff, thinkText } = chat;
+  const { title, messages, phase, streamText, model, contextTokens, contextBudget, thinking, supportsThinking, toolsEnabled, supportsTools, liveTools, toolsOff, thinkText, status } = chat;
+
+  // Čim se poslana poruka pojavi u listi, skroluje se na vrh ekrana.
+  useEffect(() => {
+    if (!pendingPinRef.current) return;
+    const index = messages.map((m) => m.role).lastIndexOf('user');
+    if (index < 0) return;
+    pendingPinRef.current = false;
+    pinnedRef.current = true;
+    // Poruka se postavlja u gornju trećinu ekrana (ne na sam vrh).
+    pinSettledRef.current = false;
+    followOffRef.current = false;
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.3, animated: true });
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      pinnedOffsetRef.current = offsetRef.current;
+      pinSettledRef.current = true;
+    }, 700);
+  }, [messages]);
   const { attachments, attaching, attachmentsOff } = chat;
   const [plusOpen, setPlusOpen] = useState(false);
+  // Postavke alata (Postavke → Alati) zaključavaju prekidače u meniju. Keš radi i bez veze; osvježava se pri otvaranju.
+  const [toolSettings, setToolSettings] = useState<ToolSettings | null>(() => readToolSettingsCache());
+  useEffect(() => {
+    if (!plusOpen) return;
+    let active = true;
+    void (async () => {
+      const url = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!url || !token) return;
+      try {
+        const s = await getToolSettings(url, token);
+        setToolSettingsCache(JSON.stringify(s));
+        if (active) setToolSettings(s);
+      } catch {
+        // Bez veze ostaje keš.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [plusOpen]);
   const [modelOpen, setModelOpen] = useState(false);
   const busy = phase !== 'idle';
   const empty = messages.length === 0 && !busy;
@@ -197,28 +284,32 @@ export function ChatScreen({ chatId }: Props) {
     setDraft(message.content);
   };
 
-  // Korisnička poruka: uredi, obriši, riavvolgi (vrati tekst u polje i obriši sve od nje).
-  const onUserLongPress = (message: Message) => {
+  // Korisnička poruka: izbornik kao kod odgovora (zamućenje, ikone). Modifica, riavvolgi, elimina (crveno, dolje).
+  const onUserLongPress = (message: Message, anchor: { x: number; y: number }) => {
     if (message.id === undefined) return;
     const id = message.id;
-    sheet.show({
-      cancelText: t('cancel'),
-      items: [
-        { label: t('actEdit'), onPress: () => startEdit(message) },
-        { label: t('actDelete'), onPress: () => void confirmDeleteMessage(id), destructive: true },
-        {
-          label: t('actRewind'),
-          onPress: () => {
-            void chat.rewind(id).then((text) => {
-              if (text !== null) {
-                setEditingId(null);
-                setDraft(text);
-              }
-            });
-          },
-        },
-      ],
-    });
+    const close = (fn: () => void) => () => {
+      setMsgMenu(null);
+      fn();
+    };
+    const items: MessageMenuItem[] = [
+      { key: 'edit', label: t('actEdit'), icon: 'create-outline', onPress: close(() => startEdit(message)) },
+      {
+        key: 'rewind',
+        label: t('actRewind'),
+        icon: 'arrow-undo-outline',
+        onPress: close(() => {
+          void chat.rewind(id).then((text) => {
+            if (text !== null) {
+              setEditingId(null);
+              setDraft(text);
+            }
+          });
+        }),
+      },
+      { key: 'delete', label: t('actDelete'), icon: 'trash-outline', destructive: true, onPress: close(() => void confirmDeleteMessage(id)) },
+    ];
+    setMsgMenu({ header: messageHeader(message), anchor, items });
   };
 
   // Akcije ispod odgovora modela.
@@ -250,22 +341,23 @@ export function ChatScreen({ chatId }: Props) {
     }
     return items;
   };
+  // Zaglavlje izbornika: "Danas, 8:30" ili datum i vrijeme. Bez vremena (stare poruke) zaglavlja nema.
+  const messageHeader = (message: Message): string | null => {
+    if (!message.createdAt) return null;
+    const d = new Date(message.createdAt);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const sameDay = d.toDateString() === new Date().toDateString();
+    return sameDay ? `${t('sectionToday')}, ${hh}:${mm}` : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}., ${hh}:${mm}`;
+  };
+
   const onBotMore = (message: Message, anchor: { x: number; y: number }) => {
-    // Zaglavlje: "Danas, 8:30" ili datum i vrijeme. Bez vremena (stare poruke) zaglavlja nema.
-    let header: string | null = null;
-    if (message.createdAt) {
-      const d = new Date(message.createdAt);
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      const sameDay = d.toDateString() === new Date().toDateString();
-      header = sameDay ? `${t('sectionToday')}, ${hh}:${mm}` : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}., ${hh}:${mm}`;
-    }
     const close = (fn: () => void) => () => {
       setMsgMenu(null);
       fn();
     };
     const items = menuItemsFor(message, message.id === lastBotId).map((i) => ({ ...i, onPress: close(i.onPress) }));
-    setMsgMenu({ header, anchor, items });
+    setMsgMenu({ header: messageHeader(message), anchor, items });
   };
 
   const onSend = () => {
@@ -280,6 +372,10 @@ export function ChatScreen({ chatId }: Props) {
     setDraft('');
     // Po slanju tastatura se zatvara (odgovor se čita sa ekrana, a ne uz tastaturu).
     Keyboard.dismiss();
+    // Prikačenje odmah pri slanju: zatvaranje tastature mijenja visinu liste, pa ne smije da pokrene skrolovanje na dno.
+    pendingPinRef.current = true;
+    pinnedRef.current = true;
+    setSpacer(true);
     if (editingId !== null) {
       const id = editingId;
       setEditingId(null);
@@ -332,24 +428,29 @@ export function ChatScreen({ chatId }: Props) {
     });
   };
 
+  // Dok nema teksta odgovora: statusna linija (kategorija posla). Čim stigne prvi tekst, linija nestaje.
+  // Alati se ne prikazuju u chatu (naziv, argumenti i rezultat ostaju samo u podacima).
+  // Korišteni alati ostaju iznad odgovora (red "Korišteno: …", klik otvara detalje).
   const footer = busy ? (
-    phase === 'thinking' ? (
-      <View style={styles.thinking}>
-        <ActivityIndicator color={colors.textSecondary} />
-        <Text style={styles.thinkingText}>{t('chatThinking')}</Text>
-      </View>
-    ) : (
-      <View>
-        <ThinkingBlock text={thinkText} live />
-        {liveTools.map((tool) => (
-          <ToolCard key={tool.callId} tool={tool} />
-        ))}
-        <ChatMessage message={{ role: 'bot', content: streamText }} />
-      </View>
-    )
+    <View>
+      <ToolUsedRows tools={liveTools} />
+      {streamText.length === 0 ? (
+        <View>
+          {thinkText ? <ThinkingBlock text={thinkText} live /> : null}
+          <StatusLine text={t(statusTextKey(status))} tool={status?.kind === 'tool'} />
+        </View>
+      ) : (
+        <View>
+          <ThinkingBlock text={thinkText} live />
+          <ChatMessage message={{ role: 'bot', content: streamText }} />
+        </View>
+      )}
+    </View>
   ) : null;
 
   return (
+    <SourcesProvider>
+    <ToolDetailProvider>
     <View style={styles.page}>
       <View style={[styles.topBar, { paddingTop: top + 6 }]}>
         <GlassIconButton onPress={openMenu} label={t('chats')} icon="menu" />
@@ -407,14 +508,50 @@ export function ChatScreen({ chatId }: Props) {
           keyExtractor={(item, index) => String(item.id ?? `local-${index}`)}
           contentContainerStyle={styles.listContent}
           keyboardDismissMode="on-drag"
-          ListFooterComponent={footer ?? undefined}
+          ListFooterComponent={
+            <>
+              {footer}
+              {spacerOn ? <View style={{ height: viewportH }} /> : null}
+            </>
+          }
+          onLayout={(e) => {
+            viewportRef.current = e.nativeEvent.layout.height;
+            setViewportH(e.nativeEvent.layout.height);
+          }}
+          onScrollToIndexFailed={(info) => {
+            listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true });
+          }}
           onScroll={(e) => {
             const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-            const distance = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+            offsetRef.current = contentOffset.y;
+            // Korisnik je skrolovao gore od prikačene poruke: praćenje se gasi, a prostor ostaje da može slobodno skrolovati.
+            if (spacerRef.current && pinSettledRef.current && contentOffset.y < pinnedOffsetRef.current - 40) {
+              followOffRef.current = true;
+            }
+            // Dok je poruka prikačena, ne može se skrolovati dalje od njene pozicije (da poruka ne ode iz gornje trećine).
+            if (spacerRef.current && pinSettledRef.current && contentOffset.y > pinnedOffsetRef.current + 4) {
+              listRef.current?.scrollToOffset({ offset: pinnedOffsetRef.current, animated: false });
+            }
+            // Strelica za dno se prikazuje samo kad ispod vidljivog dijela ima sadržaja (bez praznog prostora na dnu).
+            const contentWithoutSpacer = contentSize.height - (spacerRef.current ? viewportRef.current : 0);
+            const distance = contentWithoutSpacer - (contentOffset.y + layoutMeasurement.height);
             setShowJump(distance > 120);
           }}
           scrollEventThrottle={64}
-          onContentSizeChange={() => {
+          onContentSizeChange={(_w, h) => {
+            if (spacerRef.current) {
+              // Dok se poruka pozicionira ili korisnik skroluje gore, praćenje miruje.
+              if (!pinSettledRef.current || followOffRef.current) return;
+              // Odgovor se ispisuje ispod prikačene poruke (u prostor na dnu). Kad zadnji red dođe do polja za unos,
+              // prostor se ukida i lista se prati na dno kao i prije.
+              const replyBottom = h - viewportRef.current;
+              if (replyBottom > offsetRef.current + viewportRef.current - AUTO_FOLLOW_GAP) {
+                pinnedRef.current = false;
+                setSpacer(false);
+                listRef.current?.scrollToEnd({ animated: true });
+              }
+              return;
+            }
             if (!showJump) listRef.current?.scrollToEnd({ animated: true });
           }}
         />
@@ -468,6 +605,8 @@ export function ChatScreen({ chatId }: Props) {
         webMode={chat.webMode}
         onWebMode={(mode) => void chat.setWebMode(mode)}
         attachmentCount={attachments.length}
+        locked={lockedToolsFromSettings(toolSettings)}
+        webAccess={toolSettings?.web_access ?? 'ask'}
         onAddFile={() => {
           setPlusOpen(false);
           void pickAttachment();
@@ -483,6 +622,8 @@ export function ChatScreen({ chatId }: Props) {
         onThinking={(on) => void chat.setThinking(on)}
       />
     </View>
+    </ToolDetailProvider>
+    </SourcesProvider>
   );
 }
 

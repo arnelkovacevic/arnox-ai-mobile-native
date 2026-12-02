@@ -38,6 +38,7 @@ export function buildHistory(messages: Message[], maxChars: number = HISTORY_MAX
 }
 
 export type ErrorKey =
+  | 'chatBusy'
   | 'testUnauthorized'
   | 'sessionExpired'
   | 'testUnreachable'
@@ -76,6 +77,8 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errOllamaError';
     case 'rate_limited':
       return 'errRateLimited';
+    case 'chat_busy':
+      return 'chatBusy';
     case 'too_large':
       return 'errTooLarge';
     case 'invalid_request':

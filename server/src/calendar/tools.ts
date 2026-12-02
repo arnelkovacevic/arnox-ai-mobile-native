@@ -102,7 +102,7 @@ export function createCalendarTools(opts: CalendarToolsOptions): Tool[] {
       if (to - from > MAX_RANGE_DAYS * DAY_MS) return userError(`Raspon može biti najviše ${MAX_RANGE_DAYS} dana.`);
       const calendar = typeof args.calendar === 'string' && args.calendar.length <= 200 ? args.calendar : undefined;
       const reply = await fetchEvents(from, to, calendar);
-      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan na telefonu' : reply.error);
+      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan dok je aplikacija zatvorena' : reply.error);
       if (!('events' in reply)) return userError('neočekivan odgovor telefona');
       const limited = limitEvents(reply.events);
       return {
@@ -155,7 +155,7 @@ export function createCalendarTools(opts: CalendarToolsOptions): Tool[] {
       const endOk = wEnd === '24:00' || hhmm.test(wEnd);
       if (!hhmm.test(wStart) || !endOk || wEnd <= wStart) return userError('Radno vrijeme mora biti u formatu HH:MM, s krajem poslije početka.');
       const reply = await fetchEvents(from, to);
-      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan na telefonu' : reply.error);
+      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan dok je aplikacija zatvorena' : reply.error);
       if (!('events' in reply)) return userError('neočekivan odgovor telefona');
       const busy = reply.events.map((e) => ({ start: Date.parse(e.start), end: Date.parse(e.end) })).filter((iv) => !Number.isNaN(iv.start) && !Number.isNaN(iv.end));
       const slots = findFreeSlots(busy, from, to, minutes, wStart, wEnd, DEFAULT_TZ);
@@ -209,7 +209,7 @@ export function createCalendarTools(opts: CalendarToolsOptions): Tool[] {
       });
       // Dnevnik: bez naslova i naziva kalendara.
       opts.log(`CALENDAR create_event user=${opts.userId} ok=${reply.ok} ms=${now() - started}`);
-      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan na telefonu' : reply.error);
+      if (!reply.ok) return userError(reply.error === UNAVAILABLE ? 'kalendar nije dostupan dok je aplikacija zatvorena' : reply.error);
       if (!('created' in reply)) return userError('neočekivan odgovor telefona');
       return {
         ok: true,

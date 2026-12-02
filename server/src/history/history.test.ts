@@ -98,9 +98,9 @@ test('/chat sa ID-jevima upisuje korisničku i asistentovu poruku (complete)', a
   assert.equal(rows[0].content, 'Zdravo, kako si?');
 });
 
-test('Stop: prekinuta veza upisuje status stopped sa djelimičnim sadržajem', async () => {
+// Posao odgovora ne zavisi od veze: prekid veze ga NE zaustavlja (ostaje u toku dok ga ne zaustavi Stop).
+async function startHangingChat(): Promise<{ jobId: string; conv: string; controller: AbortController; seen: string }> {
   const conv = randomUUID();
-  fake.setMode('chat-hang');
   const controller = new AbortController();
   const res = await fetch(base + '/chat', {
     method: 'POST',
@@ -122,12 +122,49 @@ test('Stop: prekinuta veza upisuje status stopped sa djelimičnim sadržajem', a
     if (done) break;
     seen += dec.decode(value);
   }
+  const jobId = /event: job\ndata: \{"id":"([0-9a-f-]{36})"\}/.exec(seen)?.[1] ?? '';
+  return { jobId, conv, controller, seen };
+}
+
+function jobStatus(jobId: string): string | undefined {
+  const row = accounts.database().prepare('SELECT status FROM jobs WHERE id = ?').get(jobId) as { status: string } | undefined;
+  return row?.status;
+}
+
+test('posao: prekid veze NE zaustavlja odgovor (status ostaje running)', async () => {
+  fake.setMode('chat-hang');
+  const { jobId, controller } = await startHangingChat();
   controller.abort();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(jobId.length === 36, 'server šalje id posla');
+  assert.equal(jobStatus(jobId), 'running');
+  // Kraj: ručni Stop (inače posao ostaje u toku do isteka vremena).
+  const stop = await json(alice, 'POST', '/chat/stop', { job_id: jobId });
+  assert.equal(stop.status, 200);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(jobStatus(jobId), 'stopped');
+});
+
+test('Stop: /chat/stop zaustavlja posao i upisuje djelimičan odgovor kao stopped', async () => {
+  fake.setMode('chat-hang');
+  const { jobId, conv } = await startHangingChat();
+  const stop = await json(alice, 'POST', '/chat/stop', { job_id: jobId });
+  assert.equal(stop.status, 200);
   await new Promise((r) => setTimeout(r, 300));
   const asst = rowsOf(conv).find((x) => x.role === 'assistant');
   assert.ok(asst, 'djelimičan odgovor mora biti upisan');
   assert.equal(asst.status, 'stopped');
   assert.ok(asst.content.startsWith('Zdra'));
+});
+
+test('Stop: tuđ posao se ne zaustavlja (404), nepostojeći id je 400', async () => {
+  fake.setMode('chat-hang');
+  const { jobId, controller } = await startHangingChat();
+  assert.equal((await json(bob, 'POST', '/chat/stop', { job_id: jobId })).status, 404);
+  assert.equal((await json(alice, 'POST', '/chat/stop', { job_id: 'nije-id' })).status, 400);
+  // Vlasnik ga zaustavlja da test ne ostane otvoren.
+  await json(alice, 'POST', '/chat/stop', { job_id: jobId });
+  controller.abort();
 });
 
 test('izolacija: korisnik B ne vidi, ne mijenja i ne briše razgovor korisnika A (404)', async () => {

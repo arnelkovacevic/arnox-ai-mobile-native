@@ -58,7 +58,7 @@ export default function PersonalizeSettings() {
       <SettingsHeader title={t('navPersonalize')} leftIcon="chevron-back" onLeft={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
         <Section>
-          <Row label={t('personalizeTools')} icon="construct-outline" value={t('connectSoon')} disabled />
+          <Row label={t('personalizeTools')} icon="construct-outline" chevron onPress={() => router.push('/settings/tools')} />
           <Row label={t('personalizeMemory')} icon="book-outline" disabled />
           <Row label={t('personalizeTone')} icon="happy-outline" value={t('toneDefault')} disabled last />
         </Section>

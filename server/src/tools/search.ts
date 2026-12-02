@@ -14,9 +14,19 @@ export interface SearchHit {
   snippet: string;
 }
 
+// Svježina rezultata: w = zadnja sedmica, m = zadnji mjesec (DuckDuckGo parametar df).
+export type Freshness = 'w' | 'm';
+
 export interface SearchProvider {
   readonly name: string;
-  search(query: string, net: NetDeps, signal: AbortSignal): Promise<SearchHit[]>;
+  search(query: string, net: NetDeps, signal: AbortSignal, freshness?: Freshness): Promise<SearchHit[]>;
+}
+
+// Vijesti, rezultati, vrijeme i cijene se mijenjaju brzo: traže se rezultati zadnje sedmice. Ostalo: zadnji mjesec.
+// "kurs" sam po sebi znači i predmet (npr. "kurs njemačkog"), zato se traži uz valutu.
+const FRESH_WEEK = /vijest|novost|news|rezultat|utakmic|liga|vrijeme|prognoz|weather|kurs\s+(eur|dolar|franak|kun|usd)|cijen|price|score|danas|sutra|sada|najnov|latest|today|tonight/i;
+export function freshnessFor(query: string): Freshness {
+  return FRESH_WEEK.test(query) ? 'w' : 'm';
 }
 
 // Adresa rezultata je često omotač: //duckduckgo.com/l/?uddg=<stvarna adresa>.
@@ -39,9 +49,10 @@ export function domainOf(url: URL): string {
 
 export const duckDuckGo: SearchProvider = {
   name: 'duckduckgo-html',
-  async search(query, net, signal) {
+  async search(query, net, signal, freshness) {
     const url = new URL('https://html.duckduckgo.com/html/');
     url.searchParams.set('q', query);
+    if (freshness) url.searchParams.set('df', freshness);
     const page = await fetchPage(url.toString(), net, signal);
     const raw = parseDuckDuckGo(page.body);
     // Stranica nema očekivanu strukturu (npr. provjera robota): to nije "nema rezultata".

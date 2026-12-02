@@ -44,3 +44,32 @@ test('najviše pet rezultata', async () => {
   const hits = await duckDuckGo.search('x', netReturning({ status: 200, contentType: 'text/html', body: Buffer.from(many) }), new AbortController().signal);
   assert.equal(hits.length, 5);
 });
+
+test('filter svježine: vijesti i rezultati traže zadnju sedmicu, ostalo zadnji mjesec', async () => {
+  const { freshnessFor } = await import('./search.js');
+  assert.equal(freshnessFor('vijesti iz regiona'), 'w');
+  assert.equal(freshnessFor('rezultat utakmice Liga prvaka'), 'w');
+  assert.equal(freshnessFor('vrijeme u Sarajevu'), 'w');
+  assert.equal(freshnessFor('recept za kolače'), 'm');
+  // "kurs" sam po sebi nije vremenski osjetljiv (predmet), a kurs uz valutu jeste.
+  assert.equal(freshnessFor('kurs njemačkog za početnike'), 'm');
+  assert.equal(freshnessFor('kurs eura danas'), 'w');
+  assert.equal(freshnessFor('kurs dolara'), 'w');
+});
+
+test('provajder šalje parametar df (svježina) uz upit', async () => {
+  let sent = '';
+  const net: NetDeps = {
+    async resolve() {
+      return ['93.184.216.34'];
+    },
+    async send(url) {
+      sent = url.toString();
+      return { status: 200, contentType: 'text/html', body: Buffer.from(page) };
+    },
+  };
+  await duckDuckGo.search('vijesti', net, new AbortController().signal, 'w');
+  assert.ok(sent.includes('df=w'), sent);
+  await duckDuckGo.search('recept', net, new AbortController().signal);
+  assert.ok(!sent.includes('df='), sent);
+});

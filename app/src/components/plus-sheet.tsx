@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n, type TKey } from '@/i18n';
-import { toolRows } from '@/chat/tools-state';
+import { toolRows, type ToolKey } from '@/chat/tools-state';
 import type { WebMode } from '@/db/conversations';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
@@ -31,11 +31,17 @@ interface Props {
   attachmentCount: number;
   // Dodavanje datoteke (PDF ili CSV) iz modala.
   onAddFile: () => void;
+  // Alati isključeni u postavkama (zaključani u meniju).
+  locked?: ToolKey[];
+  // Dopuštenje za web iz postavki (nikad / pitaj / uvijek), prikazuje se u redu "Autorizacija".
+  webAccess?: 'never' | 'ask' | 'always';
 }
 
 type Styles = ReturnType<typeof makeStyles>;
 
-const WEB_MODES: WebMode[] = ['off', 'auto', 'always'];
+// Oznake dopuštenja za web (iste kao kod kalendara).
+const WEB_ACCESS_KEY: Record<'never' | 'ask' | 'always', TKey> = { never: 'calNever', ask: 'calAsk', always: 'calAlways' };
+
 
 function Group({ children, styles }: { children: ReactNode; styles: Styles }) {
   return <View style={styles.group}>{children}</View>;
@@ -119,6 +125,8 @@ export function PlusSheet({
   onWebMode,
   attachmentCount,
   onAddFile,
+  locked = [],
+  webAccess = 'ask',
 }: Props) {
   const { colors } = useTheme();
   const { t } = useI18n();
@@ -149,12 +157,14 @@ export function PlusSheet({
       }
     })();
   }, [connectorsOpen]);
-  const rows = toolRows(masterOn, supportsTools, toolsOff, webMode);
+  const rows = toolRows(masterOn, supportsTools, toolsOff, webMode, locked);
   const device = getServerUrl();
   const comingSoon = t('comingSoonShort');
   const master = masterOn && supportsTools;
-  const webLabels: Record<WebMode, string> = { off: t('webOff'), auto: t('webAuto'), always: t('webAlways') };
   const byKey = (key: string) => rows.find((r) => r.key === key);
+  // Web: zaključan u postavkama (dopuštenje "nikad") je isključen i ne može se uključiti iz razgovora.
+  const webLocked = locked.includes('web');
+  const webOn = byKey('web')?.on ?? webMode !== 'off';
 
   return (
     <BottomSheet visible={visible} title={t('plusTitle')} onClose={onClose}>
@@ -173,7 +183,7 @@ export function PlusSheet({
       </Group>
 
       <Group styles={styles}>
-        <Line icon="shield-checkmark-outline" label={t('plusAuth')} value={t('plusAuthAsk')} disabled styles={styles} colors={colors} />
+        <Line icon="shield-checkmark-outline" label={t('plusAuth')} value={t(WEB_ACCESS_KEY[webAccess])} disabled styles={styles} colors={colors} />
         <Line
           icon="desktop-outline"
           label={t('plusDevice')}
@@ -222,37 +232,18 @@ export function PlusSheet({
             <View style={[styles.line, styles.indent, styles.lineBorder]}>
               <View style={styles.webBlock}>
                 <View style={styles.lineInner}>
-                  <Ionicons name="globe-outline" size={20} color={master ? colors.icon : colors.textSecondary} />
+                  <Ionicons name="globe-outline" size={20} color={webOn ? colors.icon : colors.textSecondary} />
                   <View style={styles.lineText}>
-                    <Text style={[styles.label, !master && styles.muted]}>{t('toolWeb')}</Text>
+                    <Text style={[styles.label, !webOn && styles.muted]}>{t('toolWeb')}</Text>
                   </View>
                   <Switch
-                    value={webMode !== 'off'}
-                    disabled={!master}
+                    value={webOn}
+                    disabled={!master || webLocked}
                     onValueChange={(on) => onWebMode(on ? 'auto' : 'off')}
                     trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
                     thumbColor="#FFFFFF"
                   />
                 </View>
-                {webMode !== 'off' || !master ? (
-                  <View style={[styles.segment, !master && { opacity: 0.5 }]}>
-                    {WEB_MODES.map((mode) => {
-                      const active = webMode === mode;
-                      return (
-                        <Pressable
-                          key={mode}
-                          disabled={!master}
-                          onPress={() => onWebMode(mode)}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active, disabled: !master }}
-                          style={[styles.segmentItem, active && { backgroundColor: colors.accent }]}>
-                          <Text style={[styles.segmentText, active && { color: colors.accentText }]}>{webLabels[mode]}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : null}
-                {webMode !== 'off' ? <Text style={styles.hint}>{t('webHint')}</Text> : null}
               </View>
             </View>
             {(() => {

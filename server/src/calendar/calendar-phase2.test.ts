@@ -79,7 +79,7 @@ test('list_events: raspon preko 31 dan se odbija, a nedostupan telefon daje gre�
   const tooLong = await list.run({ from: '2026-01-01T00:00:00+01:00', to: '2026-03-01T00:00:00+01:00' });
   assert.equal(tooLong.ok, false);
   const unavailable = await list.run({ from: new Date(FROM).toISOString(), to: new Date(TO).toISOString() });
-  assert.deepEqual(unavailable, { ok: false, error: 'kalendar nije dostupan na telefonu' });
+  assert.deepEqual(unavailable, { ok: false, error: 'kalendar nije dostupan dok je aplikacija zatvorena' });
 });
 
 test('list_events: više od 100 događaja daje truncated i broj; naslovi ne idu u dnevnik', async () => {
@@ -186,5 +186,5 @@ test('upis: bez telefona koji čeka, greška (nema tihog upisa)', async () => {
   const bridge = new CalendarBridge(30, 30);
   const create = writeTools(bridge, 'always').find((t) => t.name === 'create_event')!;
   const r = await create.run({ title: 'Test', start: '2026-12-02T10:00:00+01:00', end: '2026-12-02T11:00:00+01:00' });
-  assert.deepEqual(r, { ok: false, error: 'kalendar nije dostupan na telefonu' });
+  assert.deepEqual(r, { ok: false, error: 'kalendar nije dostupan dok je aplikacija zatvorena' });
 });

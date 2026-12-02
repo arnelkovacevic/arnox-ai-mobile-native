@@ -1,17 +1,7 @@
 // Povlačenje promjena sa servera (GET /conversations/changes). Lokalna baza je keš; server je izvor istine,
 // osim za stavke koje su još u redu čekanja (lokalna izmjena pobjeđuje i šalje se).
 import type { DbQuery } from '@/db/query-type';
-import {
-  deleteConversationByUuid,
-  getConversationIdByUuid,
-  getLastSyncAt,
-  insertSyncedConversation,
-  applyRemoteAttachments,
-  getMessageIdByUuid,
-  insertSyncedMessage,
-  setLastSyncAt,
-  updateSyncedConversation,
-} from '@/db/conversations';
+import { deleteConversationByUuid, getConversationIdByUuid, getLastSyncAt, insertSyncedConversation, applyRemoteAttachments, getMessageIdByUuid, insertSyncedMessage, setLastSyncAt, updateSyncedConversation, updateSyncedMessageContent } from '@/db/conversations';
 import { getRemoteMessages, getChanges, type RemoteChange } from '@/api/history';
 import type { SyncContext } from './engine';
 import { notifyConversationsChanged } from '@/chat/conversationsStore';
@@ -28,7 +18,10 @@ async function applyMessages(db: DbQuery, ctx: SyncContext, convId: number, uuid
   const messages = await getRemoteMessages(ctx.url, ctx.token, uuid);
   for (const m of messages) {
     if (m.role === 'system') continue;
-    await insertSyncedMessage(db, convId, m.id, m.role === 'assistant' ? 'bot' : 'user', m.content, m.created_at, m.meta as never);
+    // Status poruke (complete, stopped, error, timeout) ide uz metapodatke, da prikaz zna šta da pokaže.
+    const meta = { ...((m.meta as Record<string, unknown> | null) ?? {}), status: m.status } as never;
+    await insertSyncedMessage(db, convId, m.id, m.role === 'assistant' ? 'bot' : 'user', m.content, m.created_at, meta);
+    if (m.role === 'assistant') await updateSyncedMessageContent(db, m.id, m.content, meta);
     // Prilozi uz poruku (bez teksta): veza se dopunjuje, postojeći lokalni zapisi ostaju.
     const localId = await getMessageIdByUuid(db, m.id);
     if (localId !== null && m.attachments && m.attachments.length > 0) {

@@ -108,6 +108,25 @@ export interface RemoteMessage {
 }
 
 // Poruke razgovora sa servera (najviše 200, po vremenu).
+// Posljednji posao razgovora na serveru (odgovor koji radi ili je završen). Null ako nema posla.
+export interface ConversationJob {
+  id: string;
+  status: string;
+  message_id: string | null;
+  updated_at: number;
+}
+
+export async function getConversationJob(rawUrl: string, token: string, uuid: string): Promise<ConversationJob | null> {
+  const res = await call(`${baseOf(rawUrl)}/conversations/${uuid}/job`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  if (res.status === 404) return null;
+  if (res.status === 401) throw new HistoryApiError('unauthorized');
+  if (!res.ok) throw new HistoryApiError('server');
+  const body = (await res.json()) as { job?: ConversationJob | null };
+  return body.job ?? null;
+}
+
 export async function getRemoteMessages(rawUrl: string, token: string, uuid: string): Promise<RemoteMessage[]> {
   const res = await call(`${baseOf(rawUrl)}/conversations/${uuid}/messages?limit=200`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },

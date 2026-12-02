@@ -65,11 +65,9 @@ export function MessageInput({
     </Pressable>
   );
 
+  // Plutajuća staklena kapsula (kao na referentnoj slici): bez pozadine trake, pa se vidi da lebdi iznad dna.
   return (
-    <BlurView
-      intensity={60}
-      tint={scheme === 'dark' ? 'dark' : 'light'}
-      style={{ paddingBottom: focused ? 8 : bottom + 8, paddingTop: 8 }}>
+    <View style={[styles.wrap, { paddingBottom: focused ? 8 : bottom + 8 }]}>
       {editing ? (
         <View style={styles.editRow}>
           <Text style={styles.editText}>{t('editingHint')}</Text>
@@ -82,6 +80,10 @@ export function MessageInput({
       {len.tooLong ? <Text style={styles.warn}>{t('attachTooLong')}</Text> : null}
 
       <View style={[styles.box, expanded && styles.boxExpanded]}>
+        {/* Staklo: zamućenje sadržaja iza kapsule + blago obojena površina. */}
+        <BlurView intensity={60} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: `${colors.surface}B3` }]} />
+        <View style={styles.inner}>
         <View style={styles.topRow}>
           {!expanded ? (
             <Pressable style={styles.plus} onPressIn={onPlus} accessibilityLabel={t('plusTitle')}>
@@ -131,8 +133,9 @@ export function MessageInput({
             {sendButton}
           </View>
         ) : null}
+        </View>
       </View>
-    </BlurView>
+    </View>
   );
 }
 
@@ -155,19 +158,23 @@ function makeStyles(c: Palette) {
       flex: 1,
       marginRight: 8,
     },
+    wrap: {
+      paddingTop: 6,
+      paddingHorizontal: 12,
+    },
     box: {
-      marginHorizontal: 12,
       minHeight: 52,
-      borderRadius: Radius.input,
-      backgroundColor: c.surface,
+      borderRadius: 26,
+      overflow: 'hidden',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
-      paddingHorizontal: 6,
-      paddingVertical: 4,
     },
     boxExpanded: {
       borderRadius: 26,
-      paddingBottom: 6,
+    },
+    inner: {
+      paddingHorizontal: 6,
+      paddingVertical: 4,
     },
     topRow: {
       flexDirection: 'row',

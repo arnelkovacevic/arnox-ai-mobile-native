@@ -13,7 +13,10 @@ import { createCalendarTools } from './calendar/tools.js';
 import { ReminderStore } from './reminders/settings.js';
 import { createReminderTools } from './reminders/tools.js';
 import { defaultTools } from './tools/registry.js';
-import { createWebSearchTool } from './tools/web-search.js';
+import { createWebSearchTool, type SearchResultPayload } from './tools/web-search.js';
+import { TtlCache, WebBudget, WEB_RATE_PER_MINUTE } from './tools/web-limits.js';
+import { RateLimiter } from './rate-limit.js';
+import { ToolSettingsStore, toolAllowed } from './tools/settings.js';
 import { duckDuckGo } from './tools/search.js';
 import { realNet } from './tools/web-fetch.js';
 import { FaviconService } from './favicon/favicon.js';
@@ -39,23 +42,30 @@ if (!isLoopback) {
 }
 
 // Alati: vrijeme, računanje i pretraga na webu (web_search: samo uz potvrdu korisnika).
-const tools = [
-  ...defaultTools,
-  createWebSearchTool({ net: realNet, provider: duckDuckGo, log: (line) => console.log(line) }),
-];
+// Web pretraga se pravi za svaki zahtjev (budžet odgovora), u toolsFor. Keš i ograničenje po minuti su zajednički.
+const tools = [...defaultTools];
+const webCache = new TtlCache<SearchResultPayload>();
+const webLimiter = new RateLimiter(WEB_RATE_PER_MINUTE);
 
 // Prilozi: baza na disku; alat search_attachment dobija id-jeve priloga svakog zahtjeva.
 const attachments = new AttachmentStore(config.attachmentsDbPath);
 // Računi i sesije: baza na disku. Prijava se radi kroz /auth/login.
 const accounts = new AccountStore(config.accountsDbPath);
+// Poslovi koji su bili u toku pri prethodnom gašenju više ne rade (nema automatskog nastavka).
+const interrupted = accounts.markInterruptedJobs(Date.now());
+if (interrupted > 0) console.log(`JOBS interrupted=${interrupted}`);
 
 // Kalendar: most prema telefonu (događaji se ne spremaju). Alati se prave po korisniku i po dozvoli iz postavki.
 const calendarBridge = new CalendarBridge();
 const calendarStore = new CalendarStore(accounts.database());
 const reminderStore = new ReminderStore(accounts.database());
 
+// Postavke alata (Postavke → Alati): odobrenje za web, način korištenja, uključenost alata.
+const toolSettings = new ToolSettingsStore(accounts.database());
+
 const app = createApp({
   config,
+  toolSettings,
   ollama: createOllamaClient(),
   log: (line) => console.log(line),
   tools,
@@ -64,13 +74,28 @@ const app = createApp({
   attachments,
   favicons: new FaviconService(realNet),
   // Alati priloga rade samo nad prilozima korisnika iz sesije (provjera vlasnika u store-u).
-  toolsFor: ({ attachmentIds, userId }) => [
-    ...tools,
-    createSearchAttachmentTool(attachments, userId, attachmentIds, (line) => console.log(line)),
-    ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
-    ...calendarToolsFor(userId),
-    ...remindersToolsFor(userId),
-  ],
+  toolsFor: ({ attachmentIds, userId }) => {
+    const s = toolSettings.get(userId);
+    return [
+      ...tools,
+      createWebSearchTool({
+        net: realNet,
+        provider: duckDuckGo,
+        log: (line) => console.log(line),
+        budget: new WebBudget(),
+        cache: webCache,
+        limiter: webLimiter,
+        userId,
+      }),
+      createSearchAttachmentTool(attachments, userId, attachmentIds, (line) => console.log(line)),
+      ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
+      ...calendarToolsFor(userId),
+      ...remindersToolsFor(userId),
+    ]
+      // Isključeni alati se ne nude modelu. Web pita za odobrenje samo ako je to uključeno u postavkama.
+      .filter((t) => toolAllowed(t.name, s))
+      .map((t) => (t.name === 'web_search' ? { ...t, requiresConfirmation: s.web_access === 'ask' } : t));
+  },
   calendarBridge,
 });
 

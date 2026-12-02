@@ -1,24 +1,26 @@
 // Jedna poruka. Korisnik: zaobljeni mjehur desno (dugi pritisak: uredi, obriši, riavvolgi).
 // Model: markdown lijevo, ispod reda akcija (kopiraj, ponovo generiši, obriši, još) i značka brzine.
-import { memo, useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import type { Message } from '@/utils/interfaces';
 import { useTheme } from '@/theme/theme';
 import { Markdown } from '@/components/markdown';
-import { ToolCard } from '@/components/tool-card';
 import { ThinkingBlock } from '@/components/thinking-block';
-import { BottomSheet } from '@/components/bottom-sheet';
+import { useSources } from '@/components/sources-sheet';
 import { SourceIcon } from '@/components/source-icon';
+import { noticeForMessageStatus } from '@/chat/job-view';
 import { AttachmentCard } from '@/components/attachment-card';
 import { badgeSpeed } from '@/chat/metrics';
 import { useI18n } from '@/i18n';
+import { ToolUsedRows } from '@/components/tool-used-rows';
 
 interface Props {
   message: Message;
   isLastBot?: boolean;
-  onLongPress?: (message: Message) => void;
+  // Dugi pritisak na korisničku poruku: prima tačku dodira (izbornik se otvara uz poruku).
+  onLongPress?: (message: Message, anchor: { x: number; y: number }) => void;
   onCopy?: (message: Message) => void;
   onRegenerate?: (message: Message) => void;
   onDelete?: (message: Message) => void;
@@ -33,11 +35,15 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  // Prozor izvora je na nivou ekrana (SourcesProvider), ne ovdje: lista poruka bi ga sakrila.
+  const sourcesApi = useSources();
 
   if (message.role === 'user') {
     return (
-      <Pressable style={styles.userRow} onLongPress={() => onLongPress?.(message)} delayLongPress={350}>
+      <Pressable
+        style={styles.userRow}
+        onLongPress={(e) => onLongPress?.(message, { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })}
+        delayLongPress={350}>
         <View style={styles.userColumn}>
           {/* Prilozi poslani uz poruku: kartice iznad teksta, kao na slici 24. */}
           {message.attachments?.map((a) => (
@@ -61,16 +67,25 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
   const uncited = message.meta?.webCheck === 'uncited';
   const trimmed = (message.meta?.contextTrimmed ?? 0) > 0;
   const canAct = message.id !== undefined;
+  const notice = noticeForMessageStatus(message.meta?.status);
 
   return (
     <View style={styles.botRow}>
+      {/* Korišteni alati: red iznad odgovora, klik otvara detalje. */}
+      <ToolUsedRows tools={message.tools ?? []} />
       {message.reasoning ? <ThinkingBlock text={message.reasoning} live={false} /> : null}
-      {message.tools?.map((tool) => (
-        <ToolCard key={tool.callId} tool={tool} />
-      ))}
       <Pressable onPress={() => onDetails?.(message)} disabled={!message.meta}>
         <Markdown text={message.content} />
       </Pressable>
+      {/* Istek vremena ili greška: obavještenje i pokušaj ponovo (djelimičan tekst ostaje iznad). */}
+      {notice ? (
+        <View style={styles.notice}>
+          <Text style={styles.noticeText}>{t(notice === 'timeout' ? 'msgTimeoutNotice' : 'msgErrorNotice')}</Text>
+          <Pressable onPress={() => onRegenerate?.(message)} accessibilityRole="button" hitSlop={8}>
+            <Text style={styles.noticeAction}>{t('msgTryAgain')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {trimmed ? <Text style={styles.trimNote}>{t('contextTrimmedNote')}</Text> : null}
       {canAct ? (
         <View style={styles.actions}>
@@ -93,7 +108,7 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
             <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
           </Pressable>
           {canAct && sources.length > 0 ? (
-            <Pressable style={styles.sourcesPill} onPress={() => setSourcesOpen(true)} accessibilityRole="button" accessibilityLabel={t('sourcesTitle')}>
+            <Pressable style={styles.sourcesPill} onPress={() => sourcesApi.open(sources)} accessibilityRole="button" accessibilityLabel={t('sourcesTitle')}>
               <View style={styles.stack}>
                 {sources.slice(0, 3).map((src, i) => (
                   <View key={`${src.n}-${src.url}`} style={{ marginLeft: i === 0 ? 0 : -6, zIndex: 3 - i }}>
@@ -120,26 +135,6 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
             </Pressable>
           ) : null}
         </View>
-      ) : null}
-      {canAct && sources.length > 0 ? (
-        <BottomSheet visible={sourcesOpen} title={t('sourcesTitle')} onClose={() => setSourcesOpen(false)}>
-          <ScrollView style={styles.sheetList}>
-            {sources.map((src, i) => (
-              <Pressable
-                key={`${src.n}-${src.url}`}
-                style={[styles.sheetRow, i > 0 && styles.sheetRowBorder]}
-                onPress={() => void Linking.openURL(src.url)}
-                accessibilityRole="link"
-                accessibilityLabel={src.title}>
-                <SourceIcon domain={src.domain} size={28} />
-                <View style={styles.sheetText}>
-                  <Text style={styles.sheetDomain} numberOfLines={1}>{src.domain}</Text>
-                  <Text style={styles.sheetTitle} numberOfLines={2}>{src.title}</Text>
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </BottomSheet>
       ) : null}
     </View>
   );
@@ -193,6 +188,27 @@ function makeStyles(c: Palette) {
       flexDirection: 'row',
       alignItems: 'center',
     },
+    notice: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      marginTop: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 14,
+      backgroundColor: c.surfaceHigh,
+    },
+    noticeText: {
+      flex: 1,
+      color: c.textSecondary,
+      fontSize: 14,
+    },
+    noticeAction: {
+      color: c.accent,
+      fontSize: 14,
+      fontWeight: '600',
+    },
     sourcesPill: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -203,32 +219,6 @@ function makeStyles(c: Palette) {
     sourcesPillText: {
       color: c.textSecondary,
       fontSize: 15,
-    },
-    sheetList: {
-      maxHeight: 480,
-    },
-    sheetRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 12,
-      paddingVertical: 12,
-    },
-    sheetRowBorder: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: c.separator,
-    },
-    sheetText: {
-      flex: 1,
-      gap: 3,
-    },
-    sheetDomain: {
-      color: c.textSecondary,
-      fontSize: 14,
-    },
-    sheetTitle: {
-      color: c.text,
-      fontSize: 16,
-      lineHeight: 21,
     },
     action: {
       width: 24,

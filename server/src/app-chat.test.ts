@@ -123,7 +123,8 @@ test('POST /chat: prosljeđuje model i poruke Ollami (stream: true)', async () =
     const sent = fake.chatBodies[before] as Record<string, unknown>;
     assert.equal(sent.model, 'alfa:1b');
     assert.equal(sent.stream, true);
-    assert.deepEqual(sent.options, { temperature: 0.2 });
+    // Korisnikove opcije se spajaju sa zadanim (kontekst i dužina odgovora).
+    assert.deepEqual(sent.options, { num_ctx: 8192, num_predict: 2048, temperature: 0.2 });
     // Razmišljanje je podrazumijevano isključeno.
     assert.equal(sent.think, false);
   } finally {
@@ -141,7 +142,8 @@ test('POST /chat: nepostojeći model daje error model_not_found (bez HTTP grešk
       body: JSON.stringify(CHAT),
     });
     assert.equal(res.status, 200);
-    const events = parseEvents(await res.text());
+    // Statusna linija ("razmišljam") može prethoditi grešci; provjeravamo samo grešku.
+    const events = parseEvents(await res.text()).filter((e) => e.event !== 'status' && e.event !== 'job');
     assert.deepEqual(events, [{ event: 'error', data: { code: 'model_not_found', params: { model: 'alfa:1b' } } }]);
   } finally {
     await stop();

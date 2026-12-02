@@ -171,6 +171,66 @@ CREATE TABLE reminder_settings (
 ALTER TABLE users ADD COLUMN language_chosen INTEGER NOT NULL DEFAULT 0 CHECK (language_chosen IN (0, 1));
 `,
   },
+  {
+    // Poslovi odgovora modela: koji je odgovor u toku, završen, prekinut ili čeka u redu. Odgovor se generiše na serveru
+    // i kad klijent ode. Statusi poruka ostaju kakvi jesu (complete, stopped, error); ovdje je stanje posla.
+    // Vraćanje (ručno, ako treba): DROP TABLE jobs; i PRAGMA user_version = 11.
+    version: 12,
+    sql: `
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  conversation_id TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'complete', 'stopped', 'interrupted', 'timeout', 'error')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
+`,
+  },
+  {
+    // Poveznica posla i poruke odgovora (za nastavak prikaza i izbornik). Statusi posla (timeout, interrupted) žive
+    // u tabeli jobs; statusi poruka ostaju kakvi jesu (tabela messages se ne rebuilda, da se ne diraju priloge).
+    // Vraćanje (ručno, ako treba): ALTER TABLE jobs DROP COLUMN message_id; i PRAGMA user_version = 12.
+    version: 13,
+    sql: `
+ALTER TABLE jobs ADD COLUMN message_id TEXT;
+`,
+  },
+  {
+    // Postavke alata po korisniku (Postavke → Alati): odobrenje za web, način korištenja weba, uključenost alata.
+    // Vraćanje (ručno, ako treba): DROP TABLE tool_settings; i PRAGMA user_version = 13.
+    version: 14,
+    sql: `
+CREATE TABLE tool_settings (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  web_approval INTEGER NOT NULL DEFAULT 1 CHECK (web_approval IN (0, 1)),
+  web_mode TEXT NOT NULL DEFAULT 'auto' CHECK (web_mode IN ('auto', 'always')),
+  now_enabled INTEGER NOT NULL DEFAULT 1 CHECK (now_enabled IN (0, 1)),
+  calc_enabled INTEGER NOT NULL DEFAULT 1 CHECK (calc_enabled IN (0, 1)),
+  attachments_enabled INTEGER NOT NULL DEFAULT 1 CHECK (attachments_enabled IN (0, 1)),
+  updated_at INTEGER NOT NULL
+);
+`,
+  },
+  {
+    // Pristup web pretrazi: nikad / pitaj / uvijek (zamjenjuje web_approval i web_mode iz verzije 14). Stare kolone
+    // ostaju, ali se više ne čitaju. Stare vrijednosti se prenose: odobrenje uključeno -> pitaj, isključeno -> uvijek.
+    // Vraćanje (ručno, ako treba): ALTER TABLE tool_settings DROP COLUMN web_access; i PRAGMA user_version = 14.
+    version: 15,
+    sql: `
+ALTER TABLE tool_settings ADD COLUMN web_access TEXT NOT NULL DEFAULT 'ask' CHECK (web_access IN ('never', 'ask', 'always'));
+UPDATE tool_settings SET web_access = CASE WHEN web_approval = 1 THEN 'ask' ELSE 'always' END;
+`,
+  },
+  {
+    // Način korištenja weba (odvojeno od dopuštenja): auto = model odlučuje kad treba, always = za aktuelne podatke
+    // uvijek ide na web. Vraćanje (ručno, ako treba): ALTER TABLE tool_settings DROP COLUMN web_use; i PRAGMA user_version = 15.
+    version: 16,
+    sql: `
+ALTER TABLE tool_settings ADD COLUMN web_use TEXT NOT NULL DEFAULT 'auto' CHECK (web_use IN ('auto', 'always'));
+`,
+  },
 ];
 
 export interface UserRow {
@@ -229,6 +289,37 @@ export class AccountStore {
 
   findUserByEmail(email: string): UserRow | undefined {
     return this.db.prepare('SELECT * FROM users WHERE email = ?').get(email) as UserRow | undefined;
+  }
+
+  // Poslovi odgovora (tabela jobs). Status se mijenja samo iz ovih metoda.
+  insertJob(id: string, userId: number, conversationId: string | null, status: 'queued' | 'running', now: number): void {
+    this.db
+      .prepare('INSERT INTO jobs (id, user_id, conversation_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, userId, conversationId, status, now, now);
+  }
+
+  updateJobStatus(id: string, status: 'running' | 'complete' | 'stopped' | 'timeout' | 'error', now: number): void {
+    this.db.prepare('UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?').run(status, now, id);
+  }
+
+  setJobMessage(id: string, messageId: string): void {
+    this.db.prepare('UPDATE jobs SET message_id = ? WHERE id = ?').run(messageId, id);
+  }
+
+  // Posljednji posao razgovora vlasnika (za prikaz posla u toku i poruka o statusu).
+  latestJobForConversation(userId: number, conversationId: string): { id: string; status: string; message_id: string | null; updated_at: number } | null {
+    const row = this.db
+      .prepare('SELECT id, status, message_id, updated_at FROM jobs WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(userId, conversationId) as { id: string; status: string; message_id: string | null; updated_at: number } | undefined;
+    return row ?? null;
+  }
+
+  // Pri pokretanju servera: poslovi koji su bili u toku ili u redu više ne rade (nema automatskog nastavka).
+  markInterruptedJobs(now: number): number {
+    const result = this.db
+      .prepare("UPDATE jobs SET status = 'interrupted', updated_at = ? WHERE status IN ('queued', 'running')")
+      .run(now);
+    return Number(result.changes);
   }
 
   // Profil korisnika (ime, nadimak, ima li sliku). Slika se ne vraća ovdje (vidi getAvatar).

@@ -10,8 +10,17 @@ import type { Palette } from '@/constants/tokens';
 export interface MessageMenuItem {
   key: string;
   label: string;
-  icon: 'information-circle-outline' | 'download-outline' | 'refresh-outline' | 'globe-outline';
+  icon:
+    | 'information-circle-outline'
+    | 'download-outline'
+    | 'refresh-outline'
+    | 'globe-outline'
+    | 'create-outline'
+    | 'arrow-undo-outline'
+    | 'trash-outline';
   onPress: () => void;
+  // Crvena stavka (npr. brisanje), dolje u izborniku.
+  destructive?: boolean;
 }
 
 interface Props {
@@ -53,8 +62,8 @@ export function MessageMenu({ header, anchor, items, onClose }: Props) {
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
             onPress={item.onPress}
             accessibilityRole="button">
-            <Ionicons name={item.icon} size={20} color={colors.text} />
-            <Text style={styles.label}>{item.label}</Text>
+            <Ionicons name={item.icon} size={20} color={item.destructive ? colors.danger : colors.text} />
+            <Text style={[styles.label, item.destructive && { color: colors.danger }]}>{item.label}</Text>
           </Pressable>
         ))}
       </View>

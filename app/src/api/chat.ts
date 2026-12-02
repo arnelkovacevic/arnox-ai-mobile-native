@@ -2,6 +2,7 @@
 // (streaming) na iOS, Androidu i webu. Token ide u zaglavlju Authorization, nikad u URL-u.
 import { fetch as expoFetch } from 'expo/fetch';
 import { SseParser } from './sse';
+import { parseStatusPayload, type StatusState } from '@/chat/status-state';
 
 export type ChatErrorCode =
   | 'no_server'
@@ -11,6 +12,7 @@ export type ChatErrorCode =
   | 'too_large'
   | 'unsupported'
   | 'rate_limited'
+  | 'chat_busy'
   | 'model_not_found'
   | 'ollama_unavailable'
   | 'ollama_error'
@@ -62,6 +64,10 @@ export interface StreamOptions {
   onToken: (text: string) => void;
   // Tekst razmišljanja modela (uživo, nije dio odgovora).
   onThinking?: (text: string) => void;
+  // Statusna linija: samo kategorija (nikad naziv alata).
+  onStatus?: (state: StatusState) => void;
+  // Id posla na serveru (za Stop).
+  onJob?: (id: string) => void;
 }
 
 export type StreamOutcome = 'done' | 'aborted';
@@ -119,6 +125,7 @@ function statusToCode(status: number): ChatErrorCode {
   if (status === 413) return 'too_large';
   if (status === 415) return 'unsupported';
   if (status === 429) return 'rate_limited';
+  if (status === 409) return 'chat_busy';
   return 'server_error';
 }
 
@@ -195,6 +202,12 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         } else if (event.event === 'token') {
           const payload = JSON.parse(event.data) as { text?: unknown };
           if (typeof payload.text === 'string') onToken(payload.text);
+        } else if (event.event === 'job') {
+          const payload = JSON.parse(event.data) as { id?: unknown };
+          if (typeof payload.id === 'string') options.onJob?.(payload.id);
+        } else if (event.event === 'status') {
+          const state = parseStatusPayload(JSON.parse(event.data));
+          if (state) options.onStatus?.(state);
         } else if (event.event === 'tool_call') {
           options.onToolCall?.(JSON.parse(event.data) as ToolCallEvent);
         } else if (event.event === 'tool_result') {
@@ -242,6 +255,19 @@ function toErrorCode(code: string | undefined): ChatErrorCode {
 }
 
 // Odgovor korisnika na potvrdu alata (POST /tool/confirm). Vraća true ako je server prihvatio.
+// Zaustavljanje posla na serveru. Greške se ne prikazuju (lokalni prekid svejedno radi).
+export async function stopChatJob(serverUrl: string, token: string, jobId: string): Promise<void> {
+  try {
+    await expoFetch(`${serverUrl}/chat/stop`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: jobId }),
+    });
+  } catch {
+    // Mreža nije dostupna: posao se zaustavi kad server dobije zahtjev ili istekne vrijeme.
+  }
+}
+
 export async function respondToolConfirm(
   serverUrl: string,
   token: string,

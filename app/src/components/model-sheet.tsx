@@ -6,7 +6,7 @@ import { fetchModels, type ModelsResult } from '@/api/models';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { showThinkingSection } from '@/chat/tools-state';
-import { BottomSheet } from '@/components/bottom-sheet';
+import { CenteredDialog } from '@/components/centered-dialog';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { useTheme } from '@/theme/theme';
@@ -51,7 +51,7 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
   const models = state.result?.ok ? state.result.models : [];
 
   return (
-    <BottomSheet visible={visible} title={t('modelSheetTitle')} onClose={onClose}>
+    <CenteredDialog visible={visible} title={t('modelSheetTitle')} onClose={onClose}>
       {state.loading ? <ActivityIndicator color={colors.textSecondary} style={{ marginVertical: 16 }} /> : null}
       {!state.loading && state.result && !state.result.ok ? (
         <Text style={[styles.hint, { color: colors.danger }]}>{t('modelsError')}</Text>
@@ -95,7 +95,7 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
           </View>
         </View>
       ) : null}
-    </BottomSheet>
+    </CenteredDialog>
   );
 }
 

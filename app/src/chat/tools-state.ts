@@ -56,15 +56,36 @@ export interface ToolRow {
 }
 
 // Redovi za modal Alati. Isključen glavni prekidač čini sve ostale sive.
-export function toolRows(masterOn: boolean, supportsTools: boolean, toolsOff: string[], webMode: WebMode = 'off'): ToolRow[] {
+export function toolRows(
+  masterOn: boolean,
+  supportsTools: boolean,
+  toolsOff: string[],
+  webMode: WebMode = 'off',
+  locked: ToolKey[] = []
+): ToolRow[] {
   const master = masterEffective(masterOn, supportsTools);
-  return TOOL_ITEMS.map((item) => ({
-    key: item.key,
-    labelKey: item.labelKey,
-    on: item.key === 'web' ? webMode !== 'off' : item.comingSoon ? false : !toolsOff.includes(item.key),
-    disabled: item.comingSoon || !master,
-    comingSoon: item.comingSoon,
-  }));
+  return TOOL_ITEMS.map((item) => {
+    // Isključen u postavkama: prekidač je zaključan i isključen, bez obzira na razgovor.
+    const isLocked = locked.includes(item.key);
+    return {
+      key: item.key,
+      labelKey: item.labelKey,
+      on: !isLocked && (item.key === 'web' ? webMode !== 'off' : item.comingSoon ? false : !toolsOff.includes(item.key)),
+      disabled: item.comingSoon || !master || isLocked,
+      comingSoon: item.comingSoon,
+    };
+  });
+}
+
+// Alati koje su isključile postavke (zaključani u meniju). Web je isključen kad je dopuštenje "nikad".
+export function lockedToolsFromSettings(s: { web_access: string; now_enabled: boolean; calc_enabled: boolean; attachments_enabled: boolean } | null): ToolKey[] {
+  if (!s) return [];
+  const locked: ToolKey[] = [];
+  if (!s.now_enabled) locked.push('now');
+  if (!s.calc_enabled) locked.push('calc');
+  if (!s.attachments_enabled) locked.push('attach');
+  if (s.web_access === 'never') locked.push('web');
+  return locked;
 }
 
 // Imena alata koja se stvarno šalju modelu (nijedan ako je glavni prekidač isključen).

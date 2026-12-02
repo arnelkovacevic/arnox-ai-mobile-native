@@ -2,7 +2,10 @@
 // i nudi: regeneraciju zadnjeg odgovora, uređivanje korisničke poruke, izbor modela i sistemski prompt
 // po razgovoru. Stop prekida zahtjev. Greške idu preko onNotice (Toast), nikad Alert.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatError, respondToolConfirm, streamChat, type ChatTurn, type DoneMeta, type SourceItem, type SourcesEvent, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
+import { AppState } from 'react-native';
+import { getConversationJob, getRemoteMessages } from '@/api/history';
+import { resolveConversationJobView } from '@/chat/job-view';
+import { ChatError, respondToolConfirm, stopChatJob, streamChat, type ChatTurn, type DoneMeta, type SourceItem, type SourcesEvent, type ToolCallEvent, type ToolResultEvent } from '@/api/chat';
 import { useSQLiteContext } from '@/db';
 import {
   addMessage,
@@ -27,6 +30,7 @@ import {
   listAttachments,
   listAttachmentsByConversation,
   getConversationUuid,
+  updateSyncedMessageContent,
   getLastUserMessageUuid,
   getMessageUuid,
   type AttachmentRow,
@@ -58,6 +62,7 @@ import { markMessagesSynced } from '@/db/conversations';
 import { loadAccount } from '@/storage/account';
 import { syncBeforeStream } from '@/sync/engine';
 import { attachErrorText } from './attachments-state';
+import type { StatusState } from '@/chat/status-state';
 import { deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
@@ -74,6 +79,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const db = useSQLiteContext();
   const { t } = useI18n();
   const [messages, setMessages] = useState<Message[]>([]);
+  // Povećava se kad sadržaj poruka sa servera promijeni lokalnu bazu (lista se ponovo učitava).
+  const [reloadTick, setReloadTick] = useState(0);
   const [phase, setPhase] = useState<ChatPhase>('idle');
   const [streamText, setStreamText] = useState('');
   const [model, setModelState] = useState<string>(() => getModel());
@@ -86,6 +93,12 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const [toolsOff, setToolsOffState] = useState<string[]>([]);
   const [liveTools, setLiveTools] = useState<ToolView[]>([]);
   const [thinkText, setThinkText] = useState('');
+  // Statusna linija (kategorija posla, bez naziva alata). Briše se prvim tekstualnim tokenom.
+  const [status, setStatus] = useState<StatusState | null>(null);
+
+  // Id aktivnog posla na serveru i vjerodajnice za zaustavljanje.
+  const jobIdRef = useRef<string | null>(null);
+  const credsRef = useRef<{ serverUrl: string; token: string } | null>(null);
   const [webMode, setWebModeState] = useState<WebMode>('off');
   const [attachments, setAttachments] = useState<AttachmentRow[]>([]);
   const [attaching, setAttaching] = useState(false);
@@ -111,6 +124,83 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  // Odgovor koji radi ili čeka na serveru (npr. posle povratka u aplikaciju): prati posao, prikazuje statusnu liniju
+  // i osvježava sadržaj poruke sa servera. Ne kreira novi posao. Prati se samo dok posao radi.
+  useEffect(() => {
+    if (chatId === null) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let wasLive = false;
+    const stopPolling = () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+    // Jedna provjera. Vraća true ako posao još radi.
+    const tick = async (): Promise<boolean> => {
+      // Ovaj uređaj sam šalje odgovor: stanje vodi tok, ne server.
+      if (cancelled || abortRef.current !== null) return false;
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      const uuid = await getConversationUuid(db, chatId).catch(() => null);
+      if (!serverUrl || !token || !uuid || cancelled) return false;
+      const job = await getConversationJob(serverUrl, token, uuid).catch(() => null);
+      if (cancelled) return false;
+      const view = resolveConversationJobView(job);
+      if (view.live && job) {
+        wasLive = true;
+        jobIdRef.current = job.id;
+        credsRef.current = { serverUrl, token };
+        setStatus({ kind: job.status === 'queued' ? 'queued' : 'thinking' });
+        phaseRef.current = 'thinking';
+        setPhase('thinking');
+      }
+      // Sadržaj sa servera (djelimičan dok radi, konačan kad završi) ide u lokalnu bazu.
+      if (wasLive) {
+        const remote = await getRemoteMessages(serverUrl, token, uuid).catch(() => null);
+        if (remote && !cancelled) {
+          for (const m of remote) {
+            if (m.role !== 'assistant') continue;
+            const meta = { ...((m.meta as Record<string, unknown> | null) ?? {}), status: m.status } as never;
+            await updateSyncedMessageContent(db, m.id, m.content, meta).catch(() => undefined);
+          }
+          setReloadTick((n) => n + 1);
+        }
+      }
+      if (!view.live && wasLive) {
+        // Posao je završen: vraća se normalno stanje (obavještenje ide uz poruku, prema statusu).
+        wasLive = false;
+        jobIdRef.current = null;
+        setStatus(null);
+        phaseRef.current = 'idle';
+        setPhase('idle');
+      }
+      return view.live;
+    };
+    const startPolling = () => {
+      if (timer || cancelled) return;
+      timer = setInterval(() => {
+        void tick().then((live) => {
+          if (!live) stopPolling();
+        });
+      }, 2000);
+    };
+    void tick().then((live) => {
+      if (live) startPolling();
+    });
+    // Povratak u prvi plan: odmah provjeri stanje, ne čekaj sljedeći krug.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      void tick().then((live) => {
+        if (live) startPolling();
+      });
+    });
+    return () => {
+      cancelled = true;
+      stopPolling();
+      sub.remove();
+    };
+  }, [chatId, db]);
 
   // Da li model podržava razmišljanje (iz GET /models). Ako ne može da se provjeri: ne podržava.
   const refreshCaps = useCallback(async (name: string) => {
@@ -196,7 +286,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     return () => {
       cancelled = true;
     };
-  }, [chatId, db, onNotice, t, refreshCaps]);
+  }, [chatId, db, onNotice, t, refreshCaps, reloadTick]);
 
   const setPhaseBoth = (next: ChatPhase) => {
     phaseRef.current = next;
@@ -249,9 +339,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
 
       const controller = new AbortController();
       abortRef.current = controller;
+      // Posao na serveru: id dolazi događajem "job" (za Stop) i ostaje dok odgovor traje.
+      jobIdRef.current = null;
+      credsRef.current = { serverUrl, token };
       setStreamText('');
       setThinkText('');
       setPhaseBoth('thinking');
+      setStatus({ kind: 'thinking' });
       let thinkAcc = '';
 
       const started = Date.now();
@@ -284,6 +378,10 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
             thinkAcc += piece;
             setThinkText(thinkAcc);
           },
+          onStatus: (state) => setStatus(state),
+          onJob: (id) => {
+            jobIdRef.current = id;
+          },
           onToolCall: (ev: ToolCallEvent) => {
             collected = [...collected, { callId: ev.id, name: ev.name, args: JSON.stringify(ev.arguments ?? {}), result: null, error: null, durationMs: null, status: 'running' }];
             setLiveTools(collected);
@@ -294,7 +392,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
                 ? {
                     ...t,
                     status: ev.ok ? 'ok' : 'error',
-                    result: ev.ok && ev.result !== undefined ? JSON.stringify(ev.result).slice(0, 600) : null,
+                    result: ev.ok && ev.result !== undefined ? JSON.stringify(ev.result).slice(0, 12000) : null,
                     error: ev.ok ? null : (ev.error ?? 'error'),
                     durationMs: ev.duration_ms,
                   }
@@ -318,6 +416,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
           },
           signal: controller.signal,
           onToken: (piece) => {
+            // Prvi tekst odgovora: statusna linija nestaje.
+            setStatus(null);
             if (firstAt === null) firstAt = Date.now();
             if (phaseRef.current !== 'streaming') setPhaseBoth('streaming');
             partial += piece;
@@ -383,6 +483,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         setStreamText('');
         setThinkText('');
         setLiveTools([]);
+        setStatus(null);
         abortRef.current = null;
         setPhaseBoth('idle');
         if (outcome === 'aborted') hapticStop();
@@ -650,7 +751,11 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     [db]
   );
 
+  // Stop: prvo zaustavlja posao na serveru (da se odgovor ne nastavi bez veze), pa prekida lokalni tok.
   const stop = useCallback(() => {
+    const id = jobIdRef.current;
+    const creds = credsRef.current;
+    if (id && creds) void stopChatJob(creds.serverUrl, creds.token, id);
     abortRef.current?.abort();
   }, []);
 
@@ -724,6 +829,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     attachmentsOff: attachments.length > 0 && !attachmentsSentToModel(toolsEnabled, supportsTools, toolsOff, attachments.length),
     liveTools,
     thinkText,
+    status,
     messages,
     phase,
     streamText,
