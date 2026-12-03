@@ -1,7 +1,7 @@
 // Ekran "Personalizza" (kao u screenshotu): alati, memorija, ton i konektori. Konektori su
 // pripremljeni, ali još nisu aktivni (dolaze u kasnijim fazama).
 import { useEffect, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n, type TKey } from '@/i18n';
@@ -9,8 +9,20 @@ import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { getCalendarState } from '@/api/calendar';
 import { getRemindersState } from '@/api/reminders';
+import { getContactsState } from '@/api/contacts';
+import { getLocationState } from '@/api/location';
 import { calendarSummaryKey } from '@/calendar/summary';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
+
+// Boje pločica za konektore (kao u screenshotu 26): bijela pločica za Apple aplikacije, brendirane boje za ostale.
+const TILE = {
+  location: { bg: '#FFFFFF', color: '#1E7BE6' },
+  calendar: { bg: '#FFFFFF', color: '#E5484D' },
+  reminders: { bg: '#FFFFFF', color: '#FF9F0A' },
+  mail: { bg: '#FFFFFF', color: '#EA4335' },
+  contacts: { bg: '#34C759', color: '#FFFFFF' },
+  passwords: { bg: '#8E8E93', color: '#FFFFFF' },
+};
 
 export default function PersonalizeSettings() {
   const router = useRouter();
@@ -21,6 +33,8 @@ export default function PersonalizeSettings() {
   // Sažetak postavki kalendara (čitanje i pisanje), sa servera. Na webu se ne prikazuje.
   const [calSummary, setCalSummary] = useState<TKey>('calSummaryOff');
   const [remSummary, setRemSummary] = useState<TKey>('calSummaryOff');
+  const [conSummary, setConSummary] = useState<TKey>('calSummaryOff');
+  const [locSummary, setLocSummary] = useState<TKey>('calSummaryOff');
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const id = setTimeout(() => {
@@ -40,18 +54,23 @@ export default function PersonalizeSettings() {
         } catch {
           // Bez veze ostaje zadnji prikaz.
         }
+        try {
+          const con = await getContactsState(url, token);
+          setConSummary(calendarSummaryKey(con.read_mode, 'never'));
+        } catch {
+          // Bez veze ostaje zadnji prikaz.
+        }
+        try {
+          const loc = await getLocationState(url, token);
+          setLocSummary(calendarSummaryKey(loc.read_mode, 'never'));
+        } catch {
+          // Bez veze ostaje zadnji prikaz.
+        }
       })();
     }, 0);
     return () => clearTimeout(id);
   }, []);
 
-  // Konektori: naziv, ikona. Trenutno svi "Uskoro". Kalendar i Promemorija su "Na ovom uređaju".
-  const connectors: { key: 'connEmail' | 'connContacts' | 'connPasswords' | 'connLocation'; icon: 'mail-outline' | 'people-outline' | 'key-outline' | 'location-outline' }[] = [
-    { key: 'connEmail', icon: 'mail-outline' },
-    { key: 'connContacts', icon: 'people-outline' },
-    { key: 'connPasswords', icon: 'key-outline' },
-    { key: 'connLocation', icon: 'location-outline' },
-  ];
 
   return (
     <View style={[styles.page, { paddingTop: top + 8 }]}>
@@ -63,24 +82,52 @@ export default function PersonalizeSettings() {
           <Row label={t('personalizeTone')} icon="happy-outline" value={t('toneDefault')} disabled last />
         </Section>
 
+        <View style={styles.divider} />
+        {/* Naslov Konektori ispod razdjelnika, isti font kao naslov ekrana. */}
+        <Text style={styles.connectorsHeading}>{t('plusConnectors')}</Text>
+
+        {/* Aktivni konektori odvojeno (kalendar, podsjetnici), pa neaktivni dolje (pozicija, mail, kontakti, lozinke). */}
         {Platform.OS !== 'web' ? (
-          <Section title={t('connDeviceTitle')}>
-            <Row label={t('connCalendar')} icon="calendar-outline" value={t(calSummary)} chevron onPress={() => router.push('/settings/calendar')} />
-            <Row label={t('connReminders')} icon="alarm-outline" value={t(remSummary)} chevron onPress={() => router.push('/settings/reminders')} last />
+          <Section>
+            <Row
+              label={t('connCalendar')}
+              icon="calendar"
+              iconTile={TILE.calendar}
+              value={t(calSummary)}
+              chevron
+              onPress={() => router.push('/settings/calendar')}
+            />
+            <Row
+              label={t('connReminders')}
+              icon="list"
+              iconTile={TILE.reminders}
+              value={t(remSummary)}
+              chevron
+              onPress={() => router.push('/settings/reminders')}
+            />
+            <Row
+              label={t('connContacts')}
+              icon="people"
+              iconTile={TILE.contacts}
+              value={t(conSummary)}
+              chevron
+              onPress={() => router.push('/settings/contacts')}
+            />
+            <Row
+              label={t('connLocation')}
+              icon="location"
+              iconTile={TILE.location}
+              value={t(locSummary)}
+              chevron
+              onPress={() => router.push('/settings/location')}
+              last
+            />
           </Section>
         ) : null}
 
         <Section footer={t('connectHint')}>
-          {connectors.map((c, index) => (
-            <Row
-              key={c.key}
-              label={t(c.key)}
-              icon={c.icon}
-              value={t('connectSoon')}
-              disabled
-              last={index === connectors.length - 1}
-            />
-          ))}
+          <Row label={t('connEmail')} icon="mail" iconTile={TILE.mail} value={t('connectSoon')} disabled />
+          <Row label={t('connPasswords')} icon="key" iconTile={TILE.passwords} value={t('connectSoon')} disabled last />
         </Section>
       </ScrollView>
     </View>

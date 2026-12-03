@@ -7,7 +7,7 @@ export const BRIDGE_TIMEOUT_MS = 10_000;
 export const BRIDGE_POLL_MS = 20_000;
 export const UNAVAILABLE = 'calendar_unavailable';
 
-export type BridgeOp = 'list_events' | 'create_event' | 'list_reminders' | 'create_reminder';
+export type BridgeOp = 'list_events' | 'create_event' | 'list_reminders' | 'create_reminder' | 'search_contacts' | 'get_location';
 
 export interface BridgeRequest {
   id: string;
@@ -29,11 +29,28 @@ export interface BridgeReminder {
   list: string;
 }
 
+// Trenutna pozicija telefona: koordinate (zaokružene na ~1 m), tačnost u metrima i trenutak očitavanja.
+export interface BridgeLocation {
+  lat: number;
+  lon: number;
+  accuracy: number | null;
+  at: string;
+}
+
+// Kontakt: ime, telefoni i e-mail adrese. Ništa drugo (bilješke, adrese, slike se ne šalju).
+export interface BridgeContact {
+  name: string;
+  phones: string[];
+  emails: string[];
+}
+
 // Odgovor telefona: lista događaja, lista podsjetnika ili potvrda kreiranog zapisa (događaj ili podsjetnik).
 export type BridgeReply =
   | { ok: true; events: BridgeEvent[] }
   | { ok: true; reminders: BridgeReminder[] }
   | { ok: true; created: BridgeCreated }
+  | { ok: true; contacts: BridgeContact[] }
+  | { ok: true; location: BridgeLocation }
   | { ok: false; error: string };
 
 export interface BridgeCreated {
@@ -103,10 +120,13 @@ export class CalendarBridge {
 
 const MAX_TEXT = 200;
 const MAX_REPLY_EVENTS = 500;
+const MAX_REPLY_CONTACTS = 50;
+const MAX_PER_CONTACT = 10;
+const MAX_CONTACT_FIELD = 200;
 
 // Provjera odgovora telefona: tačan oblik, tekst ograničen, nema dodatnih polja (bilješke, pozvani, lokacija
 // i slično se ne prihvataju ni ne čuvaju). Vraća null za neispravan odgovor.
-export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: unknown; created?: unknown; reminders?: unknown }): BridgeReply | null {
+export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: unknown; created?: unknown; reminders?: unknown; contacts?: unknown; location?: unknown }): BridgeReply | null {
   if (body.ok === false) {
     if (typeof body.error !== 'string' || body.error.length > MAX_TEXT) return null;
     return { ok: false, error: body.error };
@@ -119,6 +139,30 @@ export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: 
     if (typeof c.allDay !== 'boolean') return null;
     if (typeof c.calendar !== 'string' || c.calendar.length > MAX_TEXT) return null;
     return { ok: true, created: { title: c.title, start: c.start, end: c.end, allDay: c.allDay, calendar: c.calendar } };
+  }
+  if (body.location !== undefined) {
+    const l = body.location as Record<string, unknown>;
+    if (typeof l !== 'object' || l === null) return null;
+    if (typeof l.lat !== 'number' || !Number.isFinite(l.lat) || l.lat < -90 || l.lat > 90) return null;
+    if (typeof l.lon !== 'number' || !Number.isFinite(l.lon) || l.lon < -180 || l.lon > 180) return null;
+    if (l.accuracy !== null && (typeof l.accuracy !== 'number' || !Number.isFinite(l.accuracy) || l.accuracy < 0)) return null;
+    if (typeof l.at !== 'string' || l.at.length > 40) return null;
+    return { ok: true, location: { lat: l.lat, lon: l.lon, accuracy: l.accuracy as number | null, at: l.at } };
+  }
+  if (body.contacts !== undefined) {
+    if (!Array.isArray(body.contacts) || body.contacts.length > MAX_REPLY_CONTACTS) return null;
+    const contacts: BridgeContact[] = [];
+    for (const raw of body.contacts) {
+      if (typeof raw !== 'object' || raw === null) return null;
+      const c = raw as Record<string, unknown>;
+      if (typeof c.name !== 'string' || c.name.length > MAX_TEXT) return null;
+      if (!Array.isArray(c.phones) || c.phones.length > MAX_PER_CONTACT) return null;
+      if (!Array.isArray(c.emails) || c.emails.length > MAX_PER_CONTACT) return null;
+      if (!c.phones.every((p) => typeof p === 'string' && p.length <= MAX_CONTACT_FIELD)) return null;
+      if (!c.emails.every((e) => typeof e === 'string' && e.length <= MAX_CONTACT_FIELD)) return null;
+      contacts.push({ name: c.name, phones: c.phones as string[], emails: c.emails as string[] });
+    }
+    return { ok: true, contacts };
   }
   if (body.reminders !== undefined) {
     if (!Array.isArray(body.reminders) || body.reminders.length > MAX_REPLY_EVENTS) return null;

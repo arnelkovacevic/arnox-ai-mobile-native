@@ -44,10 +44,19 @@ export interface SafeReminder {
   list: string;
 }
 
+// Kontakt koji se šalje serveru: ime, telefoni i e-mail adrese.
+export interface SafeContactOut {
+  name: string;
+  phones: string[];
+  emails: string[];
+}
+
 export type BridgeAnswer =
   | { ok: true; events: SafeEvent[] }
   | { ok: true; reminders: SafeReminder[] }
   | { ok: true; created: SafeEvent }
+  | { ok: true; contacts: SafeContactOut[] }
+  | { ok: true; location: { lat: number; lon: number; accuracy: number | null; at: string } }
   | { ok: false; error: string };
 
 // Kalendar je isključen ako je u listi isključenih (nalog i naziv se poklapaju).

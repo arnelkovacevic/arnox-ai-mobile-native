@@ -55,10 +55,6 @@ export const WEB_NOT_VERIFIED_TEXT =
   'Nije provjereno: za ovo pitanje nije izvršena web pretraga, pa ne mogu potvrditi aktuelne podatke. ' +
   'Uključi web pretragu u + meniju i pitaj ponovo.';
 
-// Označava odgovor koji navodi izvor koji ne postoji među izvorima ovog odgovora.
-export const WEB_CITATION_WARNING =
-  '\n\nNapomena: neki izvori u ovom odgovoru nisu iz ove pretrage i nisu provjereni.';
-
 // Odgovor koji tvrdi da je pretraga rađena, a nije (nema izvora i nema uspješnog poziva alata).
 export const WEB_NO_SEARCH_WARNING =
   '\n\nNapomena: ovaj odgovor kaže da je web pretraga rađena, ali nije bilo uspješne pretrage. Podaci nisu provjereni.';

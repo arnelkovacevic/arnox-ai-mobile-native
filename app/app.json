@@ -44,6 +44,18 @@
         }
       ],
       [
+        "expo-contacts",
+        {
+          "contactsPermission": "Aplikacija čita imena, brojeve i e-mail adrese iz kontakata, na tvoj zahtjev."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Aplikacija čita tvoju trenutnu poziciju samo kad je pitaš i dok je koristiš."
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Arnox koristi kameru za skeniranje QR koda za povezivanje sa serverom.",

@@ -231,6 +231,30 @@ UPDATE tool_settings SET web_access = CASE WHEN web_approval = 1 THEN 'ask' ELSE
 ALTER TABLE tool_settings ADD COLUMN web_use TEXT NOT NULL DEFAULT 'auto' CHECK (web_use IN ('auto', 'always'));
 `,
   },
+  {
+    // Konektor Kontakti: samo postavka dozvole za čitanje. Kontakti se ne čuvaju na serveru.
+    // Vraćanje (ručno, ako treba): DROP TABLE contacts_settings; i PRAGMA user_version = 16.
+    version: 17,
+    sql: `
+CREATE TABLE contacts_settings (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  read_mode TEXT NOT NULL DEFAULT 'ask' CHECK (read_mode IN ('never', 'ask', 'always')),
+  updated_at INTEGER NOT NULL
+);
+`,
+  },
+  {
+    // Konektor Pozicija: samo postavka dozvole za čitanje. Koordinate se ne čuvaju na serveru.
+    // Vraćanje (ručno, ako treba): DROP TABLE location_settings; i PRAGMA user_version = 17.
+    version: 18,
+    sql: `
+CREATE TABLE location_settings (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  read_mode TEXT NOT NULL DEFAULT 'ask' CHECK (read_mode IN ('never', 'ask', 'always')),
+  updated_at INTEGER NOT NULL
+);
+`,
+  },
 ];
 
 export interface UserRow {

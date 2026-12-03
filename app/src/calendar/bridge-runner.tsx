@@ -12,6 +12,12 @@ import { answerCreateReminder, answerListReminders } from '@/calendar/reminders-
 import { createReminderOnPhone, fetchReminders, listReminderLists } from '@/calendar/reminders-native';
 import { getRemindersState } from '@/api/reminders';
 import { listCalendars as listPhoneCalendars } from '@/calendar/native';
+import { answerSearchContacts } from '@/contacts/bridge-logic';
+import { contactsAccess, searchPhoneContacts } from '@/contacts/native';
+import { getContactsState } from '@/api/contacts';
+import { answerGetLocation } from '@/location/bridge-logic';
+import { locationAccess, readPhonePosition } from '@/location/native';
+import { getLocationState } from '@/api/location';
 
 const RETRY_MS = 5000;
 
@@ -19,6 +25,14 @@ const RETRY_MS = 5000;
 async function handleOne(req: BridgeRequestIn, url: string, token: string): Promise<void> {
   if (req.op === 'list_reminders' || req.op === 'create_reminder') {
     await handleReminder(req, url, token);
+    return;
+  }
+  if (req.op === 'search_contacts') {
+    await handleContacts(req, url, token);
+    return;
+  }
+  if (req.op === 'get_location') {
+    await handleLocation(url, token, req.id);
     return;
   }
   const state = await getCalendarState(url, token);
@@ -79,6 +93,28 @@ async function handleReminder(req: BridgeRequestIn, url: string, token: string):
     fetch: fetchReminders,
   });
   await postBridgeAnswer(url, token, req.id, answer);
+}
+
+// Kontakti: postavka čitanja se čita sa servera pri svakom zahtjevu; dozvola za kontakte je na telefonu.
+async function handleContacts(req: BridgeRequestIn, url: string, token: string): Promise<void> {
+  const settings = await getContactsState(url, token);
+  const answer = await answerSearchContacts(req.params, {
+    readMode: async () => settings.read_mode,
+    hasAccess: async () => (await contactsAccess()) === 'granted',
+    search: searchPhoneContacts,
+  });
+  await postBridgeAnswer(url, token, req.id, answer);
+}
+
+// Pozicija: postavka čitanja se čita sa servera pri svakom zahtjevu; dozvola za lokaciju je na telefonu.
+async function handleLocation(url: string, token: string, id: string): Promise<void> {
+  const settings = await getLocationState(url, token);
+  const answer = await answerGetLocation({
+    readMode: async () => settings.read_mode,
+    hasAccess: async () => (await locationAccess()) === 'granted',
+    getPosition: readPhonePosition,
+  });
+  await postBridgeAnswer(url, token, id, answer);
 }
 
 // Pokreće petlju: čeka zahtjeve (dugi poziv), odgovara na njih, pa ponovo čeka. Zaustavlja se pri izlasku iz aplikacije.

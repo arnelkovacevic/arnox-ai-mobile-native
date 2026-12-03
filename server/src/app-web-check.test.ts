@@ -9,7 +9,7 @@ import { createOllamaClient } from './ollama.js';
 import { createWebSearchTool } from './tools/web-search.js';
 import type { SearchHit, SearchProvider } from './tools/search.js';
 import type { NetDeps } from './tools/web-fetch.js';
-import { WEB_CITATION_WARNING, WEB_NOT_VERIFIED_TEXT, WEB_NO_SEARCH_WARNING } from './tools/web-note.js';
+import { WEB_NOT_VERIFIED_TEXT, WEB_NO_SEARCH_WARNING } from './tools/web-note.js';
 import { startFakeOllama, type FakeOllama } from './test/fake-ollama.js';
 import { testAuth } from './test/auth-helper.js';
 import type { FakeMode } from './test/fake-ollama.js';
@@ -95,8 +95,9 @@ test('aktuelno pitanje, web uključen, pretraga bez rezultata: odgovor iz pamće
 test('izmišljen citat [3] uz jedan izvor: odgovor se označava kao neispravan', async () => {
   hits = ONE_HIT;
   const r = await ask({ tools: true, enabledTools: ['web_search'] }, 'tools-web-bad-cite');
-  assert.ok(r.tokens.includes('Inter je pobijedio 2:1 [3].'), 'odgovor ostaje, ali je označen');
-  assert.ok(r.tokens.endsWith(WEB_CITATION_WARNING));
+  assert.ok(r.tokens.includes('Inter je pobijedio 2:1 [3].'), 'odgovor ostaje');
+  // Bez napomene u tekstu; samo oznaka u metapodacima.
+  assert.ok(!r.tokens.includes('Napomena'));
   assert.equal(r.done.web_check, 'invalid');
 });
 
@@ -104,7 +105,7 @@ test('ispravan citat [1] uz izvor iz pretrage: bez oznake i bez odbijanja', asyn
   hits = ONE_HIT;
   const r = await ask({ tools: true, enabledTools: ['web_search'] }, 'tools-web-cited');
   assert.ok(r.tokens.includes('Inter je pobijedio 2:1 [1].'));
-  assert.ok(!r.tokens.includes(WEB_CITATION_WARNING));
+  assert.ok(!r.tokens.includes('Napomena'));
   assert.equal(r.done.web_check, 'cited');
 });
 

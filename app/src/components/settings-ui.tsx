@@ -88,15 +88,21 @@ interface RowProps {
   disabled?: boolean;
   last?: boolean;
   right?: ReactNode;
+  // Obojena pločica iza ikone (kao konektori u tabelama): pozadina i boja simbola.
+  iconTile?: { bg: string; color: string };
 }
 
-export function Row({ label, icon, value, subtitle, onPress, chevron, danger, disabled, last, right }: RowProps) {
+export function Row({ label, icon, value, subtitle, onPress, chevron, danger, disabled, last, right, iconTile }: RowProps) {
   const { colors } = useTheme();
   const styles = useSettingsStyles();
   const showChevron = chevron ?? Boolean(onPress);
   const body = (
     <>
-      {icon ? (
+      {icon && iconTile ? (
+        <View style={[styles.rowIconTile, { backgroundColor: iconTile.bg }]}>
+          <Ionicons name={icon} size={18} color={iconTile.color} />
+        </View>
+      ) : icon ? (
         <Ionicons name={icon} size={22} color={danger ? colors.danger : colors.icon} style={styles.rowIcon} />
       ) : null}
       <View style={styles.rowText}>
@@ -282,6 +288,26 @@ function makeStyles(c: Palette) {
     },
     rowIcon: {
       width: 26,
+    },
+    rowIconTile: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    connectorsHeading: {
+      fontSize: 16,
+      fontWeight: '400',
+      color: c.text,
+      marginHorizontal: 20,
+      marginBottom: 8,
+    },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: c.separator,
+      marginHorizontal: 20,
+      marginVertical: 18,
     },
     rowText: {
       flex: 1,

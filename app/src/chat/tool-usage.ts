@@ -3,7 +3,7 @@
 // fajla koji je vraćen u rezultatu alata ("(pdf)", "(csv)", "(xlsx)"); bez toga je kategorija "prilog".
 import type { ToolView } from '@/utils/interfaces';
 
-export const TOOL_GROUPS = ['time', 'calendar', 'reminders', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
+export const TOOL_GROUPS = ['time', 'calendar', 'reminders', 'contacts', 'location', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
 export type ToolGroup = (typeof TOOL_GROUPS)[number];
 
 const ATTACHMENT_TOOLS = new Set(['describe_attachment', 'read_rows', 'read_pages', 'search_attachment']);
@@ -29,6 +29,10 @@ export function toolGroupOf(name: string, result: string | null): ToolGroup {
     case 'list_reminders':
     case 'create_reminder':
       return 'reminders';
+    case 'search_contacts':
+      return 'contacts';
+    case 'get_location':
+      return 'location';
     case 'web_search':
       return 'web';
     default:

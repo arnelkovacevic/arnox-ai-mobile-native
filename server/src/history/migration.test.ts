@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AccountStore } from '../auth/store.js';
 
-test('ponovno otvaranje baze čuva korisnike i postavlja verziju 16', () => {
+test('ponovno otvaranje baze čuva korisnike i postavlja verziju 18', () => {
   const dir = mkdtempSync(join(tmpdir(), 'arnox-mig-'));
   const path = join(dir, 'arnox.db');
   try {
@@ -16,7 +16,7 @@ test('ponovno otvaranje baze čuva korisnike i postavlja verziju 16', () => {
     const second = new AccountStore(path);
     assert.ok(second.findUserByEmail('stari@example.com'), 'korisnik iz prije mora ostati');
     const v = Number((second.database().prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-    assert.equal(v, 16);
+    assert.equal(v, 18);
     second.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

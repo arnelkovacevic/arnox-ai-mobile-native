@@ -23,7 +23,8 @@ import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama
 import { validateChatBody, writeComment, writeSse } from './chat.js';
 import { defaultTools, findTool, type Tool, type ToolResult } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
-import { citationCheck, claimsSearch, isCurrentQuestion, webSystemNote, WEB_CITATION_WARNING, WEB_NO_SEARCH_WARNING, WEB_NOT_VERIFIED_TEXT } from './tools/web-note.js';
+import { citationCheck, claimsSearch, isCurrentQuestion, webSystemNote, WEB_NO_SEARCH_WARNING, WEB_NOT_VERIFIED_TEXT } from './tools/web-note.js';
+import { claimsCalendarAction, ACTION_NO_CALL_WARNING } from './tools/action-note.js';
 import { trimHistory } from './context.js';
 import { AttachmentStore } from './attachments/store.js';
 import { validDomain, type FaviconService } from './favicon/favicon.js';
@@ -35,10 +36,17 @@ import { CalendarStore, parseSettingsBody } from './calendar/settings.js';
 import { CalendarBridge, parseBridgeReply } from './calendar/bridge.js';
 import { CALENDAR_TOOL_NAMES } from './calendar/tools.js';
 import { REMINDER_TOOL_NAMES } from './reminders/tools.js';
+import { CONTACT_TOOL_NAMES } from './contacts/tools.js';
+import { ContactsStore, parseContactsBody } from './contacts/settings.js';
+import { LOCATION_TOOL_NAMES } from './location/tools.js';
+import { LocationStore, parseLocationBody } from './location/settings.js';
 import { ReminderStore, parseRemindersBody } from './reminders/settings.js';
 
 // Svi alati konektora (kalendar i podsjetnici): ne traže uključivanje u listi alata, dozvola je u postavkama.
-const CONNECTOR_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES];
+const CONNECTOR_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES, ...CONTACT_TOOL_NAMES, ...LOCATION_TOOL_NAMES];
+// Alati čiji uspješan poziv potvrđuje odgovor o danu ili rasporedu (kalendar, podsjetnici, now).
+// Kontakti i pozicija NE spadaju ovdje: njihov uspjeh ne potvrđuje vijesti ni rezultate.
+export const VERIFYING_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES];
 import { HISTORY_TOKEN_BUDGET } from './config.js';
 import { extractTextCalls } from './tools/text-calls.js';
 
@@ -422,6 +430,58 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     return reply(res, 200, store.get(user.id), cors);
   }
 
+  // Konektor Pozicija: GET i PUT postavki vlastitog korisnika (samo dozvola, nikad koordinate).
+  async function handleLocationSettings(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    const store = new LocationStore(deps.accounts.database());
+    if (req.method === 'GET') {
+      req.resume();
+      return reply(res, 200, store.get(user.id), cors);
+    }
+    if (req.method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, PUT', ...cors });
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, 4096);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const parsed = parseLocationBody(parseJsonOrNull(raw));
+    if (!parsed.ok) return reply(res, 400, { error: 'invalid_request', field: parsed.field, reason: parsed.reason }, cors);
+    store.save(user.id, parsed.settings, Date.now());
+    // Dnevnik: samo promjena (bez koordinata).
+    log(`LOCATION settings_changed user=${user.id}`);
+    return reply(res, 200, store.get(user.id), cors);
+  }
+
+  // Konektor Kontakti: GET i PUT postavki vlastitog korisnika (samo dozvola, nikad kontakti).
+  async function handleContactsSettings(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.accounts) return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    const store = new ContactsStore(deps.accounts.database());
+    if (req.method === 'GET') {
+      req.resume();
+      return reply(res, 200, store.get(user.id), cors);
+    }
+    if (req.method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, PUT', ...cors });
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, 4096);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const parsed = parseContactsBody(parseJsonOrNull(raw));
+    if (!parsed.ok) return reply(res, 400, { error: 'invalid_request', field: parsed.field, reason: parsed.reason }, cors);
+    store.save(user.id, parsed.settings, Date.now());
+    // Dnevnik: samo promjena (bez sadržaja).
+    log(`CONTACTS settings_changed user=${user.id}`);
+    return reply(res, 200, store.get(user.id), cors);
+  }
+
   // Admin rute: samo za administratore. Ograničenje kreiranja je po administratoru.
   const allowAdminCreate = createAdminLimiter();
 
@@ -622,7 +682,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         content:
           'Za kalendar i podsjetnike (promemorije) i datume: kad korisnik spomene datum ili vrijeme (danas, sutra, sada, ovaj petak...), PRVO pozovi alat now da znaš tačan datum i sat u zoni Europe/Rome. ' +
           'Zatim odmah pozovi list_events, find_free_time ili create_event. Ne pitaj korisnika za datum, raspon ni radno vrijeme. ' +
-          'Ako raspon nije naveden, uzmi DANAS i cijeli dan 00:00–24:00. Odgovori kratko, sa naslovima i vremenima iz rezultata.',
+          'Ako raspon nije naveden, uzmi DANAS i cijeli dan 00:00–24:00. Odgovori kratko, sa naslovima i vremenima iz rezultata. ' +
+          'NIKAD ne reci da je događaj ili podsjetnik kreiran, upisan ili dodan ako nisi dobio uspješan rezultat alata create_event ili create_reminder. ' +
+          'Ako alat nije pozvan ili je vratio grešku, reci korisniku da nije upisano, nikad da jeste.',
       });
     }
     const toolSchemas = toolsOn
@@ -764,6 +826,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     let sourceCount = 0;
     // Uspješan poziv alata 'now' ili kalendara: odgovor o danu ili rasporedu je potvrđen bez web pretrage.
     let verifiedByTool = false;
+    // Uspješan poziv create_event ili create_reminder u ovom odgovoru: model smije reći da je upisano.
+    let actionVerified = false;
 
     let release: (() => void) | null = null;
     try {
@@ -777,13 +841,25 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       // Aktuelno pitanje (vijesti, rezultati, danas...) bez uspješnog izvora ne smije dobiti odgovor iz pamćenja.
       const lastUserText = [...body.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
       const currentQuestion = isCurrentQuestion(lastUserText);
+      // Pretraga prije modela: na "Uvijek" aktuelno pitanje ide na web bez obzira na to da li model zove alat.
+      // Prvi krug je zadat kao poziv alata web_search (upit = tekst korisnika, skraćen na dužinu alata); model se tad ne zove.
+      let forcedCalls: { name: string; arguments: unknown }[] | null =
+        webOn && (deps.toolSettings?.get(user.id).web_access ?? 'ask') === 'always' && currentQuestion && lastUserText.trim() !== ''
+          ? [{ name: 'web_search', arguments: { query: lastUserText.trim().slice(0, 200) } }]
+          : null;
       for (;;) {
         // Tekst se zadržava dok nema izvora, osim ako je odgovor potvrdio alat "now" ili kalendar.
         const holdText = currentQuestion && sourceCount === 0 && !verifiedByTool;
         // Bez alata model se ne zove: odgovor bi se svakako odbacio.
         const skipModel = holdText && !toolsOn;
         const beforeStep = answerText.length;
-        const step = skipModel ? { text: '', calls: [], done: true, meta: null } : await runStep(holdText);
+        // Zadana pretraga (vidi iznad) zamjenjuje poziv modela u prvom krugu; poslije toga radi model kao i inače.
+        const step = forcedCalls
+          ? { text: '', calls: forcedCalls, done: false, meta: null }
+          : skipModel
+            ? { text: '', calls: [], done: true, meta: null }
+            : await runStep(holdText);
+        forcedCalls = null;
         if (step.done) {
           const doneMeta: Record<string, unknown> = step.meta ?? { model: body.model, done_reason: skipModel ? 'web_not_checked' : 'stop' };
           if (holdText) {
@@ -792,18 +868,20 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
             writeSse(res, 'token', { text: WEB_NOT_VERIFIED_TEXT });
             doneMeta.web_check = 'not_verified';
           } else {
-            // Citati moraju postojati među izvorima ovog odgovora; inače se odgovor označava.
+            // Citati moraju postojati među izvorima ovog odgovora. Neispravan citat se samo bilježi (web_check), bez napomene u tekstu.
             const check = citationCheck(step.text, sourceCount);
             if (webOn) doneMeta.web_check = check;
-            if (check === 'invalid') {
-              answerText += WEB_CITATION_WARNING;
-              writeSse(res, 'token', { text: WEB_CITATION_WARNING });
-            }
             // Tvrdnja da je pretraga rađena, bez uspješnog poziva: označava se.
             if (sourceCount === 0 && !verifiedByTool && claimsSearch(step.text)) {
               answerText += WEB_NO_SEARCH_WARNING;
               writeSse(res, 'token', { text: WEB_NO_SEARCH_WARNING });
               doneMeta.web_check = 'claimed_unverified';
+            }
+            // Tvrdnja da je događaj/podsjetnik upisan, bez uspješnog poziva create_event/create_reminder: označava se.
+            if (!actionVerified && claimsCalendarAction(step.text)) {
+              answerText += ACTION_NO_CALL_WARNING;
+              writeSse(res, 'token', { text: ACTION_NO_CALL_WARNING });
+              doneMeta.action_check = 'claimed_unverified';
             }
           }
           writeSse(res, 'done', doneMeta);
@@ -857,7 +935,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           }
           // Pamte se samo uspješni pozivi: neispravan poziv model može da ispravi i ponovi.
           if (!previous && result.ok) seenCalls.set(key, { repeats: 0, result });
-          if (result.ok && (call.name === 'now' || CONNECTOR_TOOL_NAMES.includes(call.name))) verifiedByTool = true;
+          if (result.ok && (call.name === 'now' || VERIFYING_TOOL_NAMES.includes(call.name))) verifiedByTool = true;
+          if (result.ok && (call.name === 'create_event' || call.name === 'create_reminder')) actionVerified = true;
           // Izvori dobijaju redne brojeve kroz cijeli odgovor; isti brojevi idu i modelu i klijentu.
           const numbered =
             result.ok && result.sources
@@ -1424,6 +1503,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     }
     if (path === '/calendar/settings') return handleCalendarSettings(req, res, cors, user as ResolvedUser);
     if (path === '/reminders/settings') return handleRemindersSettings(req, res, cors, user as ResolvedUser);
+    if (path === '/contacts/settings') return handleContactsSettings(req, res, cors, user as ResolvedUser);
+    if (path === '/location/settings') return handleLocationSettings(req, res, cors, user as ResolvedUser);
     if (path === '/calendar/requests' || path === '/calendar/responses') return handleCalendarBridge(req, res, cors, user as ResolvedUser, path);
     if (path === '/chat/stop') return handleChatStop(req, res, cors, user as ResolvedUser);
     if (path === '/tools/settings') return handleToolSettings(req, res, cors, user as ResolvedUser);

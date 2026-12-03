@@ -1,6 +1,6 @@
 // Statusna linija u chatu: prikazuje se KATEGORIJA posla (npr. "Provjeravam kalendar…"), nikad naziv alata,
 // argumente, rezultat, naslove, imena fajlova ni sadržaj. Mapiranje alat -> kategorija je na jednom mjestu (ovdje).
-export const STATUS_CATEGORIES = ['time', 'calendar', 'reminders', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
+export const STATUS_CATEGORIES = ['time', 'calendar', 'reminders', 'contacts', 'location', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
 export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
 
 // Događaj statusa: SAMO type, kind i (za alat) category.
@@ -33,6 +33,10 @@ export function categoryForTool(toolName: string, attachmentKind: string | null)
     case 'list_reminders':
     case 'create_reminder':
       return 'reminders';
+    case 'search_contacts':
+      return 'contacts';
+    case 'get_location':
+      return 'location';
     case 'web_search':
       return 'web';
     default:

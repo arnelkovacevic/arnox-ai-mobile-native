@@ -1,6 +1,6 @@
 // Statusna linija u chatu (čista logika, testira se u Jestu). Prikazuje se samo kategorija posla
 // ("Provjeravam kalendar…"), nikad naziv alata, argumenti ni rezultat. Kategoriju šalje server.
-export const STATUS_CATEGORIES = ['time', 'calendar', 'reminders', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
+export const STATUS_CATEGORIES = ['time', 'calendar', 'reminders', 'contacts', 'location', 'mail', 'excel', 'pdf', 'csv', 'file', 'web', 'generic'] as const;
 export type StatusCategory = (typeof STATUS_CATEGORIES)[number];
 
 // Stanje linije: model razmišlja, ili radi alat date kategorije.
@@ -25,6 +25,8 @@ export type StatusTextKey =
   | 'statusTime'
   | 'statusCalendar'
   | 'statusReminders'
+  | 'statusContacts'
+  | 'statusLocation'
   | 'statusMail'
   | 'statusExcel'
   | 'statusPdf'
@@ -37,6 +39,8 @@ const CATEGORY_KEY: Record<StatusCategory, StatusTextKey> = {
   time: 'statusTime',
   calendar: 'statusCalendar',
   reminders: 'statusReminders',
+  contacts: 'statusContacts',
+  location: 'statusLocation',
   mail: 'statusMail',
   excel: 'statusExcel',
   pdf: 'statusPdf',

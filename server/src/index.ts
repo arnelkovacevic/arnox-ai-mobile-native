@@ -12,6 +12,10 @@ import { CalendarStore } from './calendar/settings.js';
 import { createCalendarTools } from './calendar/tools.js';
 import { ReminderStore } from './reminders/settings.js';
 import { createReminderTools } from './reminders/tools.js';
+import { ContactsStore } from './contacts/settings.js';
+import { createContactTools } from './contacts/tools.js';
+import { LocationStore } from './location/settings.js';
+import { createLocationTools } from './location/tools.js';
 import { defaultTools } from './tools/registry.js';
 import { createWebSearchTool, type SearchResultPayload } from './tools/web-search.js';
 import { TtlCache, WebBudget, WEB_RATE_PER_MINUTE } from './tools/web-limits.js';
@@ -59,6 +63,8 @@ if (interrupted > 0) console.log(`JOBS interrupted=${interrupted}`);
 const calendarBridge = new CalendarBridge();
 const calendarStore = new CalendarStore(accounts.database());
 const reminderStore = new ReminderStore(accounts.database());
+const contactStore = new ContactsStore(accounts.database());
+const locationStore = new LocationStore(accounts.database());
 
 // Postavke alata (Postavke → Alati): odobrenje za web, način korištenja, uključenost alata.
 const toolSettings = new ToolSettingsStore(accounts.database());
@@ -91,6 +97,8 @@ const app = createApp({
       ...createAttachmentReadTools(attachments, userId, (line) => console.log(line)),
       ...calendarToolsFor(userId),
       ...remindersToolsFor(userId),
+      ...contactsToolsFor(userId),
+      ...locationToolsFor(userId),
     ]
       // Isključeni alati se ne nude modelu. Web pita za odobrenje samo ako je to uključeno u postavkama.
       .filter((t) => toolAllowed(t.name, s))
@@ -131,6 +139,30 @@ function remindersToolsFor(userId: number) {
     mode: settings.read_mode === 'never' ? undefined : settings.read_mode,
     writeMode: settings.write_mode,
     writeTarget: settings.write_list !== null ? { list_name: settings.write_list } : null,
+    log: (line) => console.log(line),
+  });
+}
+
+// Konektor Kontakti: samo čitanje (pitaj ili uvijek). Nema ga kad je dozvola "Nikad".
+function contactsToolsFor(userId: number) {
+  const settings = contactStore.get(userId);
+  if (settings.read_mode === 'never') return [];
+  return createContactTools({
+    userId,
+    bridge: calendarBridge,
+    mode: settings.read_mode,
+    log: (line) => console.log(line),
+  });
+}
+
+// Konektor Pozicija: samo čitanje (pitaj ili uvijek). Nema ga kad je dozvola "Nikad".
+function locationToolsFor(userId: number) {
+  const settings = locationStore.get(userId);
+  if (settings.read_mode === 'never') return [];
+  return createLocationTools({
+    userId,
+    bridge: calendarBridge,
+    mode: settings.read_mode,
     log: (line) => console.log(line),
   });
 }

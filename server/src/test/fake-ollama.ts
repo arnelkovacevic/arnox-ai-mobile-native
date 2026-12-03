@@ -20,6 +20,9 @@ export type FakeMode =
   | 'tools-web-none'
   | 'tools-web-bad-cite'
   | 'claims-search'
+  | 'tools-calendar-create'
+  | 'claims-calendar-no-call'
+  | 'tools-calendar-claim-after-now'
   | 'tools-text'
   | 'tools-text-unknown'
   | 'tools-text-now'
@@ -105,6 +108,16 @@ export async function startFakeOllama(): Promise<FakeOllama> {
           if (mode === 'tools-text') return lastRole === 'tool' ? text('Rezultat je 391.') : text('```json\n{"name":"calc","arguments":{"expression":"17 * 23"}}\n```');
           if (mode === 'tools-text-unknown') return text('{"name":"rm","arguments":{"path":"/"}}');
           if (mode === 'tools-text-now') return text('{"name":"now","arguments":{}}');
+          // Kalendar: model stvarno pozove create_event i potvrdi tekstom na kraju.
+          if (mode === 'tools-calendar-create') return lastRole === 'tool' ? text('Ho creato l\'evento per oggi alle 15:00.') : toolCall('create_event', { title: 'Chiamare il dottore', start: '2026-12-03T15:00:00+01:00', end: '2026-12-03T15:30:00+01:00' });
+          // Model prvo pozove 'now' (verifiedByTool=true preko holdText logike), pa poslije TVRDI upis bez poziva create_event.
+          if (mode === 'tools-calendar-claim-after-now') return lastRole === 'tool' ? text("Ho creato l'evento per oggi alle 8:45.") : toolCall('now', {});
+        }
+        // Model tvrdi da je upisao događaj u kalendar, a nikad nije pozvao create_event.
+        if (mode === 'claims-calendar-no-call') {
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.end(JSON.stringify({ message: { role: 'assistant', content: "Ho creato l'evento per oggi alle 8:45." }, done: true, eval_count: 2 }) + '\n');
+          return;
         }
         // Model tvrdi da je pretražio web, a nije pozvao alat.
         if (mode === 'claims-search') {
