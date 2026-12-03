@@ -8,6 +8,8 @@ export interface DbExec {
 }
 
 interface Migration {
+  // Za migracije koje prave tabelu ponovo: strani ključevi se isključuju van transakcije.
+  fkOff?: boolean;
   version: number;
   sql: string;
 }
@@ -264,6 +266,30 @@ ALTER TABLE attachments DROP COLUMN message_id;
 CREATE INDEX idx_message_attachments_att ON message_attachments (attachment_id);
 `,
   },
+  {
+    // Slike kao prilozi: 'image' u CHECK-u. Tabela se pravi ponovo, pa se rade sa ISKLJUČENIM stranim ključevima
+    // (inače bi brisanje stare tabele kaskadno obrisalo veze poruka i priloga). Vraćanje: ručno, ako treba.
+    version: 16,
+    fkOff: true,
+    sql: `
+CREATE TABLE attachments_v16 (
+  id INTEGER PRIMARY KEY NOT NULL,
+  server_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv', 'xlsx', 'image')),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  chunks INTEGER NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+INSERT INTO attachments_v16 (id, server_id, conversation_id, kind, name, size, units, chunks, created_at)
+  SELECT id, server_id, conversation_id, kind, name, size, units, chunks, created_at FROM attachments;
+DROP TABLE attachments;
+ALTER TABLE attachments_v16 RENAME TO attachments;
+CREATE INDEX idx_attachments_conversation ON attachments (conversation_id);
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -279,6 +305,7 @@ export async function migrateDb(db: DbExec, upTo: number = Number.MAX_SAFE_INTEG
 
   for (const migration of MIGRATIONS) {
     if (migration.version <= current || migration.version > upTo) continue;
+    if (migration.fkOff) await db.execAsync('PRAGMA foreign_keys = OFF;');
     try {
       await db.execAsync('BEGIN;');
       await db.execAsync(migration.sql);
@@ -287,6 +314,8 @@ export async function migrateDb(db: DbExec, upTo: number = Number.MAX_SAFE_INTEG
     } catch (err) {
       await db.execAsync('ROLLBACK;');
       throw err;
+    } finally {
+      if (migration.fkOff) await db.execAsync('PRAGMA foreign_keys = ON;');
     }
   }
 }

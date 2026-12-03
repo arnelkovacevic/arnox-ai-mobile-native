@@ -90,15 +90,19 @@ interface RowProps {
   right?: ReactNode;
   // Obojena pločica iza ikone (kao konektori u tabelama): pozadina i boja simbola.
   iconTile?: { bg: string; color: string };
+  // Gotov čvor za ikonu (npr. službeni logo), umjesto Ionicons imena.
+  iconNode?: ReactNode;
 }
 
-export function Row({ label, icon, value, subtitle, onPress, chevron, danger, disabled, last, right, iconTile }: RowProps) {
+export function Row({ label, icon, value, subtitle, onPress, chevron, danger, disabled, last, right, iconTile, iconNode }: RowProps) {
   const { colors } = useTheme();
   const styles = useSettingsStyles();
   const showChevron = chevron ?? Boolean(onPress);
   const body = (
     <>
-      {icon && iconTile ? (
+      {iconNode ? (
+        <View style={styles.rowIconTile}>{iconNode}</View>
+      ) : icon && iconTile ? (
         <View style={[styles.rowIconTile, { backgroundColor: iconTile.bg }]}>
           <Ionicons name={icon} size={18} color={iconTile.color} />
         </View>

@@ -66,11 +66,40 @@ CREATE TABLE attachment_units (
 );
 `,
   },
+  {
+    // Slike: 'image' u CHECK-u (SQLite ne mijenja CHECK, pa se tabela pravi ponovo, kao u verziji 2)
+    // i tabela sa bajtovima slike (briše se kaskadno sa prilogom).
+    // Vraćanje (ručno, ako treba): DROP TABLE attachment_images; i PRAGMA user_version = 2 (CHECK ostaje).
+    version: 3,
+    fkOff: true,
+    sql: `
+CREATE TABLE attachments_v3 (
+  id INTEGER PRIMARY KEY NOT NULL,
+  owner_user_id INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('pdf', 'csv', 'xlsx', 'image')),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  units INTEGER NOT NULL,
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000)
+);
+INSERT INTO attachments_v3 (id, owner_user_id, kind, name, size, units, summary_json, created_at)
+  SELECT id, owner_user_id, kind, name, size, units, summary_json, created_at FROM attachments;
+DROP TABLE attachments;
+ALTER TABLE attachments_v3 RENAME TO attachments;
+CREATE INDEX idx_attachments_owner ON attachments (owner_user_id);
+CREATE TABLE attachment_images (
+  attachment_id INTEGER PRIMARY KEY NOT NULL REFERENCES attachments (id) ON DELETE CASCADE,
+  mime TEXT NOT NULL CHECK (mime IN ('image/jpeg', 'image/png')),
+  data BLOB NOT NULL
+);
+`,
+  },
 ];
 
 export interface AttachmentMeta {
   ownerId: number;
-  kind: 'pdf' | 'csv' | 'xlsx';
+  kind: 'pdf' | 'csv' | 'xlsx' | 'image';
   name: string;
   size: number;
   units: number; // broj stranica (PDF), redova (CSV) ili ukupno redova (XLSX)
@@ -93,7 +122,7 @@ export interface SearchHit {
 
 export interface AttachmentInfo {
   id: number;
-  kind: 'pdf' | 'csv' | 'xlsx';
+  kind: 'pdf' | 'csv' | 'xlsx' | 'image';
   name: string;
   size: number;
   units: number;
@@ -150,6 +179,35 @@ export class AttachmentStore {
       this.db.exec('ROLLBACK;');
       throw err;
     }
+  }
+
+  // Slika kao prilog: jedan zapis u attachments (bez tekstualnih dijelova) i bajtovi u attachment_images. Atomično.
+  insertImage(ownerId: number, mime: string, data: Buffer, name: string): number {
+    this.db.exec('BEGIN;');
+    try {
+      const res = this.db
+        .prepare('INSERT INTO attachments (owner_user_id, kind, name, size, units, summary_json) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(ownerId, 'image', name, data.length, 1, JSON.stringify({ mime }));
+      const id = Number(res.lastInsertRowid);
+      this.db.prepare('INSERT INTO attachment_images (attachment_id, mime, data) VALUES (?, ?, ?)').run(id, mime, data);
+      this.db.exec('COMMIT;');
+      return id;
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  // Bajtovi slike, samo za vlasnika (tuđa ili nepostojeća slika daje null).
+  imageData(ownerId: number, id: number): { mime: string; data: Buffer } | null {
+    const row = this.db
+      .prepare(
+        `SELECT i.mime AS mime, i.data AS data FROM attachment_images i
+           JOIN attachments a ON a.id = i.attachment_id
+          WHERE i.attachment_id = ? AND a.owner_user_id = ? AND a.kind = 'image'`
+      )
+      .get(id, ownerId) as { mime: string; data: Buffer } | undefined;
+    return row ? { mime: row.mime, data: Buffer.from(row.data) } : null;
   }
 
   // Id-jevi iz skupa koji pripadaju korisniku (tuđi i nepostojeći se ne vraćaju).

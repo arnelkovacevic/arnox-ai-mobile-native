@@ -255,6 +255,40 @@ CREATE TABLE location_settings (
 );
 `,
   },
+  {
+    // Gmail veza (jedan nalog po korisniku): refresh token je ŠIFROVAN (CREDENTIALS_MASTER_KEY), access token se ne čuva.
+    // Jednokratni ticketi (sha256 otisak) za pokretanje povezivanja iz browsera na Mac-u.
+    // Vraćanje (ručno, ako treba): DROP TABLE oauth_tickets; DROP TABLE gmail_accounts; i PRAGMA user_version = 18.
+    version: 19,
+    sql: `
+CREATE TABLE gmail_accounts (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  email TEXT,
+  refresh_token_enc TEXT NOT NULL,
+  connected_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE oauth_tickets (
+  ticket_hash TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+`,
+  },
+  {
+    // Dozvola po Gmail alatu: blocked (sakriven), ask (pita prije poziva, zadano), always (poziva bez pitanja).
+    // Vraćanje (ručno, ako treba): DROP TABLE gmail_tool_permissions; i PRAGMA user_version = 19.
+    version: 20,
+    sql: `
+CREATE TABLE gmail_tool_permissions (
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  tool TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('blocked', 'ask', 'always')),
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, tool)
+);
+`,
+  },
 ];
 
 export interface UserRow {

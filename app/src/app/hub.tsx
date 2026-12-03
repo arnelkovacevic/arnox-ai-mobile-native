@@ -9,6 +9,8 @@ import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { useI18n } from '@/i18n';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
+import { ModelIcon } from '@/components/model-icons';
+import { modelIconFor } from '@/chat/model-icon';
 import { useTheme } from '@/theme/theme';
 
 export default function HubScreen() {
@@ -59,11 +61,13 @@ export default function HubScreen() {
               const caps = [m.supportsTools ? t('capTools') : null, m.supportsVision ? t('capVision') : null]
                 .filter(Boolean)
                 .join(' · ');
+              const kind = modelIconFor(m.name);
               return (
                 <Row
                   key={m.name}
                   label={m.name}
                   icon="cube-outline"
+                  iconNode={kind ? <ModelIcon kind={kind} size={22} /> : undefined}
                   value={caps || '—'}
                   last={index === models.length - 1}
                 />

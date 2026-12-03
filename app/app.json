@@ -9,7 +9,13 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.arnel.arnoxaimob",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSLocalNetworkUsageDescription": "Aplikacija se povezuje sa tvojim serverom (ArnoxAI) na Tailscale mreži."
+      }
     },
     "android": {
       "package": "com.arnel.arnoxaimob",
@@ -65,7 +71,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Aplikacija koristi fotografije za profilnu sliku."
+          "photosPermission": "Aplikacija koristi fotografije za profilnu sliku i za slike u razgovoru.",
+          "cameraPermission": "Aplikacija koristi kameru za slikanje priloga u razgovoru."
         }
       ],
       "expo-localization"

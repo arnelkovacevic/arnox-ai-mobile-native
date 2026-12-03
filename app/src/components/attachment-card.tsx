@@ -8,7 +8,8 @@ import { useTheme } from '@/theme/theme';
 import type { AttachmentRow } from '@/db/conversations';
 
 // Ikona i boja po vrsti fajla (Excel zelena, PDF crvena, CSV siva).
-const ICON: Record<AttachmentRow['kind'], { name: 'microsoft-excel' | 'file-pdf-box' | 'file-delimited-outline'; color: string }> = {
+const ICON: Record<AttachmentRow['kind'], { name: 'microsoft-excel' | 'file-pdf-box' | 'file-delimited-outline' | 'file-image-outline'; color: string }> = {
+  image: { name: 'file-image-outline', color: '#5E5CE6' },
   xlsx: { name: 'microsoft-excel', color: '#1D9B4E' },
   pdf: { name: 'file-pdf-box', color: '#E5484D' },
   csv: { name: 'file-delimited-outline', color: '#8E8E93' },

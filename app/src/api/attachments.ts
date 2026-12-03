@@ -34,7 +34,7 @@ export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface UploadedAttachment {
   serverId: number;
-  kind: 'pdf' | 'csv' | 'xlsx';
+  kind: 'pdf' | 'csv' | 'xlsx' | 'image';
   name: string;
   size: number;
   units: number;
@@ -150,6 +150,38 @@ function uploadResult(body: Record<string, unknown>, file: PickedFile): Uploaded
     units: Number(body.pages ?? body.rows ?? 0),
     chunks: Number(body.chunks ?? 0),
   };
+}
+
+// Upload slike: JSON { data (base64), mime }. Server provjerava tip po sadržaju i vraća { id, kind, mime, bytes }.
+export async function uploadImage(serverUrl: string, token: string, img: { data: string; mime: 'image/jpeg' | 'image/png' }, name: string): Promise<UploadedAttachment> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${serverUrl}/attachments/image`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: img.data, mime: img.mime }),
+      signal: controller.signal,
+    });
+  } catch {
+    throw new AttachmentApiError(controller.signal.aborted ? 'timeout' : 'network');
+  } finally {
+    clearTimeout(timer);
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    body = {};
+  }
+  if (res.status === 401) throw new AttachmentApiError('unauthorized');
+  if (!res.ok) {
+    const code = typeof body.error === 'string' ? body.error : undefined;
+    // Sadržaj slike ne odgovara tipu (npr. HEIC) je isto kao nepodržan tip za korisnika.
+    throw new AttachmentApiError(mapCode(code === 'image_mismatch' ? 'unsupported_type' : code), code);
+  }
+  return { serverId: Number(body.id), kind: 'image', name, size: Number(body.bytes ?? 0), units: 0, chunks: 0 };
 }
 
 export async function deleteAttachment(serverUrl: string, token: string, serverId: number): Promise<void> {

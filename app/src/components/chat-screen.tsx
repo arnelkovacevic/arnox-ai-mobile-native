@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   FlatList,
-  Image,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -17,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ import type { AttachmentRow, MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
+import { PlanetMark } from '@/components/intro-planet';
 import { useAppDrawer } from '@/components/app-drawer';
 import { StatusLine } from '@/components/status-line';
 import { ToolDetailProvider, ToolUsedRows } from '@/components/tool-used-rows';
@@ -62,7 +63,6 @@ function readToolSettingsCache(): ToolSettings | null {
 }
 
 
-const logo = require('@/assets/images/logo.png');
 
 interface Props {
   chatId: number | null;
@@ -193,6 +193,41 @@ export function ChatScreen({ chatId }: Props) {
       return;
     }
     await chat.attachFile({ uri: file.uri, name: file.name, mimeType: file.mimeType });
+  };
+
+  // Slika iz galerije ili kamere (ista provjera stanja kao za dokument).
+  const pickImage = async (source: 'gallery' | 'camera') => {
+    if (chatId === null) {
+      toast.show(t('attachNoChat'));
+      return;
+    }
+    if (drawer.isOpen || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
+      toast.show(t('attachCloseFirst'));
+      return;
+    }
+    if (AppState.currentState !== 'active') return;
+    try {
+      if (source === 'camera') {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          toast.show(t('attachCameraDenied'), 'error');
+          return;
+        }
+      }
+      const res =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ['images'],
+              quality: 1,
+              preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+            });
+      if (res.canceled || res.assets.length === 0) return;
+      const asset = res.assets[0];
+      await chat.attachImage({ uri: asset.uri, width: asset.width, height: asset.height });
+    } catch {
+      toast.show(t('attachPickError'), 'error');
+    }
   };
 
   const removeAttachment = (row: AttachmentRow) => {
@@ -475,7 +510,7 @@ export function ChatScreen({ chatId }: Props) {
           style={styles.greetingScroll}
           contentContainerStyle={styles.greetingWrap}
           keyboardShouldPersistTaps="handled">
-          <Image source={logo} style={styles.logo} />
+          <PlanetMark scale={0.45} />
           <Text style={styles.greeting}>{t('greeting')}</Text>
           <View style={styles.suggestions}>
             {tList('suggestions').map((s) => (
@@ -611,6 +646,14 @@ export function ChatScreen({ chatId }: Props) {
           setPlusOpen(false);
           void pickAttachment();
         }}
+        onAddGallery={() => {
+          setPlusOpen(false);
+          void pickImage('gallery');
+        }}
+        onAddCamera={() => {
+          setPlusOpen(false);
+          void pickImage('camera');
+        }}
       />
       <ModelSheet
         visible={modelOpen}
@@ -688,11 +731,6 @@ function makeStyles(c: Palette) {
       gap: 14,
       paddingBottom: 90,
       paddingHorizontal: 16,
-    },
-    logo: {
-      width: 56,
-      height: 56,
-      borderRadius: 14,
     },
     greeting: {
       fontSize: 22,

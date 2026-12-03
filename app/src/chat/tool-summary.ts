@@ -13,6 +13,8 @@ export type SumKey =
   | 'sumResult'
   | 'sumAttachment'
   | 'sumDone'
+  | 'sumReceived'
+  | 'sumItems'
   | 'sumFailed'
   | 'sumAllDay'
   | 'sumNoTitle';
@@ -197,7 +199,15 @@ export function summarizeTool(tool: ToolView, tr: Tr): ToolSummary {
         output: typeof r.opis === 'string' ? [{ label: '', value: r.opis }] : keyValues(result),
       };
 
-    default:
-      return { ...base, title: tr('sumDone'), lines: [], output: keyValues(result) };
+    default: {
+      // Nepoznat alat: ne prikazuje se sirov rezultat (može sadržati tekst poruka). Samo naziv i broj stavki.
+      const list = Object.values(r).find((v) => Array.isArray(v)) as unknown[] | undefined;
+      return {
+        ...base,
+        title: tool.name,
+        lines: [],
+        output: [{ label: '', value: list ? tr('sumItems', { count: list.length }) : tr('sumReceived') }],
+      };
+    }
   }
 }

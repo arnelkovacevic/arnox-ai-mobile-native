@@ -6,6 +6,8 @@ import { fetchModels, type ModelsResult } from '@/api/models';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { showThinkingSection } from '@/chat/tools-state';
+import { modelIconFor } from '@/chat/model-icon';
+import { ModelIcon } from '@/components/model-icons';
 import { CenteredDialog } from '@/components/centered-dialog';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
@@ -68,6 +70,7 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
               .join(' · ');
             return (
               <Pressable key={m.name} style={styles.row} onPress={() => onSelectModel(m.name)}>
+                {modelIconFor(m.name) ? <ModelIcon kind={modelIconFor(m.name) as 'gemma' | 'qwen'} size={22} /> : null}
                 <View style={styles.rowText}>
                   <Text style={[styles.label, active && { color: colors.accent }]}>{m.name}</Text>
                   {tags ? <Text style={styles.hint}>{tags}</Text> : null}

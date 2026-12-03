@@ -69,6 +69,27 @@ describe('summarizeTool', () => {
   });
 });
 
+describe('nepoznat alat: sažetak bez sirovog rezultata', () => {
+  test('rezultat sa tekstom poruke ne ulazi u sažetak', () => {
+    const secret = 'TAJNI-SADRZAJ-PORUKE-42';
+    const s = summarizeTool(tool('gmail_search', { body: secret, items: [{ subject: 'x' }, { subject: 'y' }] }), tr);
+    expect(JSON.stringify(s)).not.toContain(secret);
+    expect(s.title).toBe('gmail_search');
+    expect(s.output[0].value).toBe('sumItems:{"count":2}');
+  });
+
+  test('rezultat bez liste: samo "rezultat primljen"', () => {
+    const secret = 'TAJNI-TEKST-77';
+    const s = summarizeTool(tool('mystery_tool', { text: secret }), tr);
+    expect(JSON.stringify(s)).not.toContain(secret);
+    expect(s.output[0].value).toBe('sumReceived');
+  });
+
+  test('poznati alat zadržava svoj sažetak', () => {
+    expect(summarizeTool(tool('list_events', { events: [], count: 0 }), tr).title).toBe('sumNone');
+  });
+});
+
 describe('keyValues i parseJson', () => {
   it('preskače null, a ugnježdene objekte svodi na oznaku', () => {
     expect(keyValues({ a: 'x', b: null, c: { d: 1 } })).toEqual([

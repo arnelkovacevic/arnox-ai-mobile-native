@@ -13,6 +13,12 @@ import { createCalendarTools } from './calendar/tools.js';
 import { ReminderStore } from './reminders/settings.js';
 import { createReminderTools } from './reminders/tools.js';
 import { ContactsStore } from './contacts/settings.js';
+import { GmailStore } from './gmail/store.js';
+import { OAuthStates } from './gmail/states.js';
+import { AccessTokens } from './gmail/access.js';
+import { GmailApi } from './gmail/api.js';
+import { GmailToolPermissions } from './gmail/permissions.js';
+import { createGmailTools } from './gmail/tools.js';
 import { createContactTools } from './contacts/tools.js';
 import { LocationStore } from './location/settings.js';
 import { createLocationTools } from './location/tools.js';
@@ -69,6 +75,39 @@ const locationStore = new LocationStore(accounts.database());
 // Postavke alata (Postavke → Alati): odobrenje za web, način korištenja, uključenost alata.
 const toolSettings = new ToolSettingsStore(accounts.database());
 
+// Gmail veza (OAuth): tajne dolaze iz .env; povratak ide na localhost, pa redirect_uri mora biti tačno ovaj.
+const gmailStore = new GmailStore(accounts.database());
+const gmailFetch = (url: string, init?: RequestInit) => fetch(url, init);
+const gmailAccess = new AccessTokens(
+  gmailStore,
+  process.env.GOOGLE_CLIENT_ID ?? '',
+  process.env.GOOGLE_CLIENT_SECRET ?? '',
+  gmailFetch,
+  () => Date.now()
+);
+const gmailApi = new GmailApi(gmailAccess, gmailFetch);
+const gmailPermissions = new GmailToolPermissions(accounts.database());
+const gmailDeps = {
+  store: gmailStore,
+  states: new OAuthStates(),
+  config: {
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    redirectUri: `http://localhost:${config.port}/oauth/google/callback`,
+  },
+  fetch: gmailFetch,
+  now: () => Date.now(),
+  log: (line: string) => console.log(line),
+  api: gmailApi,
+  permissions: gmailPermissions,
+};
+
+// Gmail alati: samo kad je nalog povezan. Dozvole po alatu (blocked / ask / always) su u bazi.
+function gmailToolsFor(userId: number) {
+  if (!gmailStore.connection(userId)) return [];
+  return createGmailTools({ api: gmailApi, userId, log: (line) => console.log(line), now: () => Date.now() }, gmailPermissions.all(userId));
+}
+
 const app = createApp({
   config,
   toolSettings,
@@ -99,12 +138,14 @@ const app = createApp({
       ...remindersToolsFor(userId),
       ...contactsToolsFor(userId),
       ...locationToolsFor(userId),
+      ...gmailToolsFor(userId),
     ]
       // Isključeni alati se ne nude modelu. Web pita za odobrenje samo ako je to uključeno u postavkama.
       .filter((t) => toolAllowed(t.name, s))
       .map((t) => (t.name === 'web_search' ? { ...t, requiresConfirmation: s.web_access === 'ask' } : t));
   },
   calendarBridge,
+  gmail: gmailDeps,
 });
 
 // Alati kalendara za korisnika: nema ih kad je dozvola "Nikad"; "Pitaj" traži potvrdu; "Uvijek" poziva direktno.
@@ -178,8 +219,33 @@ server.listen(config.port, config.host, () => {
   console.log(`ArnoxAI-Mob server sluša na http://${config.host}:${config.port} (API v1)`);
 });
 
+// Samo za OAuth povratak na ovom Mac-u: server sluša na Tailscale adresi, pa localhost treba zaseban listener.
+// Na ovom listeneru prolaze SAMO rute /oauth/google/* (sve ostalo je 404).
+let oauthServer: ReturnType<typeof createServer> | null = null;
+if (config.host !== '127.0.0.1') {
+  const oauthOnly = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (path.startsWith('/oauth/google/')) return app(req, res);
+    res.writeHead(404);
+    res.end();
+  });
+  // Greška lokalnog listenera (npr. port zauzet) ne smije srušiti glavni server.
+  oauthServer = oauthOnly;
+  oauthOnly.on('error', (err: NodeJS.ErrnoException) => {
+    console.log(`OAuth povratak nije pokrenut (${err.code ?? 'greška'}). Glavni server radi.`);
+  });
+  oauthOnly.listen(config.port, '127.0.0.1', () => {
+    console.log(`OAuth povratak (samo ovaj Mac): http://127.0.0.1:${config.port}/oauth/google/`);
+  });
+}
+
 function shutdown(): void {
+  // Dugi pozivi (most telefona, SSE) drže veze otvorene: zatvaraju se odmah, inače se server ne bi ugasio.
   server.close(() => process.exit(0));
+  server.closeAllConnections();
+  oauthServer?.close();
+  oauthServer?.closeAllConnections();
+  setTimeout(() => process.exit(0), 3000).unref();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -31,6 +31,8 @@ interface Props {
   attachmentCount: number;
   // Dodavanje datoteke (PDF ili CSV) iz modala.
   onAddFile: () => void;
+  onAddGallery: () => void;
+  onAddCamera: () => void;
   // Alati isključeni u postavkama (zaključani u meniju).
   locked?: ToolKey[];
   // Dopuštenje za web iz postavki (nikad / pitaj / uvijek), prikazuje se u redu "Autorizacija".
@@ -125,6 +127,8 @@ export function PlusSheet({
   onWebMode,
   attachmentCount,
   onAddFile,
+  onAddGallery,
+  onAddCamera,
   locked = [],
   webAccess = 'ask',
 }: Props) {
@@ -169,8 +173,8 @@ export function PlusSheet({
   return (
     <BottomSheet visible={visible} title={t('plusTitle')} onClose={onClose}>
       <Group styles={styles}>
-        <Line icon="images-outline" label={t('plusGallery')} badge={comingSoon} disabled styles={styles} colors={colors} />
-        <Line icon="camera-outline" label={t('plusCamera')} badge={comingSoon} disabled styles={styles} colors={colors} />
+        <Line icon="images-outline" label={t('plusGallery')} onPress={onAddGallery} styles={styles} colors={colors} />
+        <Line icon="camera-outline" label={t('plusCamera')} onPress={onAddCamera} styles={styles} colors={colors} />
         <Line
           icon="document-attach-outline"
           label={t('plusFile')}

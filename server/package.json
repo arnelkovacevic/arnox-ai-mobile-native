@@ -13,6 +13,7 @@
     "dev": "tsx src/index.ts",
     "user:create": "tsx src/auth/cli.ts create",
     "user:list": "tsx src/auth/cli.ts list",
+    "gmail:connect": "tsx src/gmail/cli.ts",
     "user:delete": "tsx src/auth/delete-cli.ts",
     "check": "tsc --noEmit && tsx --test \"src/**/*.test.ts\"",
     "test": "tsx --test \"src/**/*.test.ts\"",

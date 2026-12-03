@@ -1,8 +1,8 @@
 // Planeta za uvod: znak ARNOX AI STUDIO kao planeta u sredini, sa tri orbite iz različitih smjerova.
 // Sateliti prolaze ispred ili iza planete (zavisno od položaja na orbiti), i svaki ima svoju osu
 // i sopstveno okretanje. Ako je uključeno "smanji kretanje", orbite miruju.
-import { memo, useEffect, useMemo } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Image, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -187,6 +187,28 @@ function axisSegments(color: string) {
 }
 
 export const IntroPlanet = memo(IntroPlanetBase);
+
+// Ista planeta kao u uvodu, smanjena transformacijom (npr. kao znak na praznom chatu). Zauzima prostor
+// srazmjeran veličini, pa ne gura raspored. Poštuje "smanji kretanje".
+export function PlanetMark({ scale = 0.45 }: { scale?: number }) {
+  const [reduce, setReduce] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((v) => {
+      if (alive) setReduce(v);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return (
+    <View style={{ width: STAGE * scale, height: STAGE * scale, alignItems: 'center', justifyContent: 'center' }} pointerEvents="none">
+      <View style={{ transform: [{ scale }] }}>
+        <IntroPlanet reduce={reduce} />
+      </View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   center: {

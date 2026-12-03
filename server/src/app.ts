@@ -37,13 +37,18 @@ import { CalendarBridge, parseBridgeReply } from './calendar/bridge.js';
 import { CALENDAR_TOOL_NAMES } from './calendar/tools.js';
 import { REMINDER_TOOL_NAMES } from './reminders/tools.js';
 import { CONTACT_TOOL_NAMES } from './contacts/tools.js';
+import { limitToolResult } from './tools/result-limit.js';
+import { languageNoteFor } from './tools/language-note.js';
+import { IMAGE_MAX_PER_MESSAGE, parseImageUpload } from './attachments/image.js';
+import { callbackFlow, disconnectFlow, startFlow, statusFlow, type GmailDeps } from './gmail/service.js';
+import { GMAIL_TOOL_NAMES, isGmailTool, TOOL_MODES, type ToolMode } from './gmail/permissions.js';
 import { ContactsStore, parseContactsBody } from './contacts/settings.js';
 import { LOCATION_TOOL_NAMES } from './location/tools.js';
 import { LocationStore, parseLocationBody } from './location/settings.js';
 import { ReminderStore, parseRemindersBody } from './reminders/settings.js';
 
 // Svi alati konektora (kalendar i podsjetnici): ne traže uključivanje u listi alata, dozvola je u postavkama.
-const CONNECTOR_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES, ...CONTACT_TOOL_NAMES, ...LOCATION_TOOL_NAMES];
+const CONNECTOR_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES, ...CONTACT_TOOL_NAMES, ...LOCATION_TOOL_NAMES, ...GMAIL_TOOL_NAMES];
 // Alati čiji uspješan poziv potvrđuje odgovor o danu ili rasporedu (kalendar, podsjetnici, now).
 // Kontakti i pozicija NE spadaju ovdje: njihov uspjeh ne potvrđuje vijesti ni rezultate.
 export const VERIFYING_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES];
@@ -78,6 +83,8 @@ export interface AppDeps {
   favicons?: FaviconService;
   // Most prema telefonu za kalendar (zahtjevi za događaje; događaji se ne spremaju).
   calendarBridge?: CalendarBridge;
+  // Gmail veza (OAuth). Bez ovoga rute Gmail-a vraćaju 503.
+  gmail?: GmailDeps;
   // Alati za zahtjev; prima id-jeve priloga razgovora (npr. za search_attachment).
   toolsFor?: (ctx: { attachmentIds: number[]; userId: number }) => Tool[];
 }
@@ -97,7 +104,8 @@ export const TOOL_NOTE =
 export const CHAT_OPTIONS = { num_ctx: 8192, num_predict: 2048 };
 
 // Rute koje ne traže sesiju: zdravlje (bez sadržaja razgovora) i sama prijava.
-const PUBLIC_PATHS = new Set<string>(['/health', '/ping', '/auth/login']);
+// OAuth povratak i pokretanje nemaju sesiju: pokretanje traži jednokratni ticket, povratak traži state.
+const PUBLIC_PATHS = new Set<string>(['/health', '/ping', '/auth/login', '/oauth/google/start', '/oauth/google/callback']);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -105,7 +113,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'no-referrer',
 };
 
-const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'upload' }> = {
+const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'upload' | 'image' }> = {
   '/health': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/ping': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/pairing-code': { methods: ['GET'], limit: 'get' },
@@ -114,6 +122,8 @@ const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'uploa
   '/chat': { methods: ['POST'], limit: 'chat' },
   '/tool/confirm': { methods: ['POST'], limit: 'get' },
   '/upload': { methods: ['POST'], limit: 'upload' },
+  // Slika (JSON, base64): posebna granica (10 MB sirovih bajtova), zasebno od priloga.
+  '/attachments/image': { methods: ['POST'], limit: 'image' },
   '/auth/login': { methods: ['POST'], limit: 'get' },
   '/auth/logout': { methods: ['POST'], limit: 'get' },
   '/auth/me': { methods: ['GET', 'HEAD'], limit: 'get' },
@@ -578,6 +588,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     // Prilozi uz korisničku poruku: moraju biti vlastiti, inače se zahtjev odbija prije modela.
     const linkIds = body.attachmentIds ?? [];
     if (linkIds.length > 0 && !ownsAll(user.id, linkIds)) return reply(res, 404, { error: 'not_found' }, cors);
+    // Slike uz poruku: najviše IMAGE_MAX_PER_MESSAGE (vlasništvo je već provjereno iznad).
+    const imageIds = deps.attachments ? linkIds.filter((id) => deps.attachments?.describe(user.id, id)?.kind === 'image') : [];
+    if (imageIds.length > IMAGE_MAX_PER_MESSAGE) return reply(res, 400, { error: 'too_many_images', max: IMAGE_MAX_PER_MESSAGE }, cors);
     const hist = deps.history;
     const persist = hist !== undefined && body.conversationId !== undefined && body.userMessageId !== undefined && body.assistantMessageId !== undefined;
     if (persist && hist) {
@@ -612,6 +625,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       if (!caps.includes('tools')) {
         return reply(res, 400, { error: 'tools_unsupported', model: body.model }, cors);
       }
+    }
+    // Slike: samo modelu sa vision podrškom, i to prije nego što se otvori tok. Bajtovi se čitaju samo za vlasnika.
+    let imageParts: string[] = [];
+    if (imageIds.length > 0) {
+      const caps = await ollama.capabilities(body.model).catch(() => [] as string[]);
+      if (!caps.includes('vision')) return reply(res, 400, { error: 'vision_unsupported', model: body.model }, cors);
+      for (const id of imageIds) {
+        const img = deps.attachments?.imageData(user.id, id);
+        if (!img) return reply(res, 404, { error: 'not_found' }, cors);
+        imageParts.push(img.data.toString('base64'));
+      }
+      // Dnevnik: samo broj slika i model (bez sadržaja).
+      log(`IMAGE chat images=${imageParts.length} model=${body.model}`);
     }
 
     // Drugi odgovor u istom razgovoru dok prvi radi: greška (ne pokreće se).
@@ -686,6 +712,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           'NIKAD ne reci da je događaj ili podsjetnik kreiran, upisan ili dodan ako nisi dobio uspješan rezultat alata create_event ili create_reminder. ' +
           'Ako alat nije pozvan ili je vratio grešku, reci korisniku da nije upisano, nikad da jeste.',
       });
+    }
+    // Jezik odgovora: uputa tik pred poslednju poruku korisnika (za sve modele, sa alatima i bez njih).
+    const latestUser = [...body.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const latestIdx = messages.map((m) => m.role).lastIndexOf('user');
+    messages.splice(latestIdx >= 0 ? latestIdx : messages.length, 0, { role: 'system', content: languageNoteFor(latestUser) });
+    // Slike idu samo uz poruku korisnika ovog zahtjeva (istorija nosi samo tekst).
+    if (imageParts.length > 0) {
+      const uIdx = messages.map((m) => m.role).lastIndexOf('user');
+      if (uIdx >= 0) messages[uIdx] = { ...messages[uIdx], images: imageParts };
     }
     const toolSchemas = toolsOn
       ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
@@ -963,7 +998,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
             tool_name: call.name,
             content: JSON.stringify(
               result.ok
-                ? { ok: true, result: result.result, ...(numbered.length > 0 ? { sources: numbered } : {}) }
+                // Model dobija ograničen rezultat (limit u result-limit.ts); klijent i dalje dobija tok događaja.
+                ? { ok: true, result: limitToolResult(result.result), ...(numbered.length > 0 ? { sources: numbered } : {}) }
                 : { ok: false, error: result.error }
             ),
           });
@@ -1269,6 +1305,109 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     return 204;
   }
 
+  // Upload slike: JSON { data (base64), mime }. Tip se provjerava po sadržaju; sadržaj se ne logira.
+  async function handleImageUpload(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    let raw: string;
+    try {
+      raw = await readBody(req, config.imageMaxBodyBytes);
+    } catch {
+      return reply(res, 413, { error: 'too_large' }, cors);
+    }
+    const parsed = parseImageUpload(parseJsonOrNull(raw));
+    if (!parsed.ok) {
+      log(`IMAGE upload_rejected user=${user.id} code=${parsed.code}`);
+      return reply(res, parsed.status, { error: parsed.code }, cors);
+    }
+    const started = Date.now();
+    const id = (deps.attachments as AttachmentStore).insertImage(user.id, parsed.mime, parsed.data, parsed.mime === 'image/png' ? 'slika.png' : 'slika.jpg');
+    log(`IMAGE upload_ok user=${user.id} bytes=${parsed.data.length} ms=${Date.now() - started}`);
+    return reply(res, 200, { id, kind: 'image', mime: parsed.mime, bytes: parsed.data.length }, cors);
+  }
+
+  // HTML odgovor za stranicu koju vidi korisnik u browseru (tekstovi su konstante, bez korisničkog unosa).
+  function htmlPage(res: ServerResponse, status: number, title: string, body: string): number {
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+    res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><p>${body}</p>`);
+    return status;
+  }
+
+  // Pokretanje povezivanja iz browsera na Mac-u: ticket iz CLI-ja, pa preusmjeravanje na Google.
+  async function handleGoogleStart(req: IncomingMessage, res: ServerResponse, url: URL): Promise<number> {
+    req.resume();
+    if (!deps.gmail) return htmlPage(res, 503, 'Gmail', 'Povezivanje nije podešeno.');
+    const result = startFlow(deps.gmail, url.searchParams.get('ticket') ?? '');
+    if (!result.ok) {
+      const body = result.code === 'gmail_not_configured' ? 'Povezivanje nije podešeno.' : 'Link je istekao ili je već iskorišćen. Pokreni povezivanje ponovo.';
+      return htmlPage(res, result.status, 'Gmail', body);
+    }
+    res.writeHead(302, { Location: result.location, ...SECURITY_HEADERS });
+    res.end();
+    return 302;
+  }
+
+  // Povratak sa Google-a: state i kod, razmjena i čuvanje šifrovanog tokena.
+  async function handleGoogleCallback(req: IncomingMessage, res: ServerResponse, url: URL): Promise<number> {
+    req.resume();
+    if (!deps.gmail) return htmlPage(res, 503, 'Gmail', 'Povezivanje nije podešeno.');
+    const page = await callbackFlow(deps.gmail, {
+      code: url.searchParams.get('code') ?? undefined,
+      state: url.searchParams.get('state') ?? undefined,
+      error: url.searchParams.get('error') ?? undefined,
+    });
+    return htmlPage(res, page.status, page.title, page.body);
+  }
+
+  async function handleGmailStatus(res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.gmail) return reply(res, 503, { error: 'gmail_disabled' }, cors);
+    return reply(res, 200, statusFlow(deps.gmail, user.id), cors);
+  }
+
+  // Lista Gmail alata sa dozvolama (za ekran alata u aplikaciji).
+  async function handleGmailToolsList(res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    const perms = deps.gmail?.permissions;
+    if (!perms) return reply(res, 503, { error: 'gmail_disabled' }, cors);
+    const all = perms.all(user.id);
+    return reply(res, 200, { tools: GMAIL_TOOL_NAMES.map((n) => ({ name: n, mode: all[n] })) }, cors);
+  }
+
+  // Izmjena dozvole jednog alata: blocked / ask / always.
+  async function handleGmailToolMode(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser, name: string): Promise<number> {
+    const perms = deps.gmail?.permissions;
+    if (!perms) {
+      req.resume();
+      return reply(res, 503, { error: 'gmail_disabled' }, cors);
+    }
+    if (req.method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'PUT', ...cors });
+    }
+    if (!isGmailTool(name)) {
+      req.resume();
+      return reply(res, 404, { error: 'unknown_tool' }, cors);
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, 1024);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const body = parseJsonOrNull(raw) as { mode?: unknown } | null;
+    if (!body || !(TOOL_MODES as readonly unknown[]).includes(body.mode)) return reply(res, 400, { error: 'invalid_request', field: 'mode' }, cors);
+    perms.set(user.id, name, body.mode as ToolMode, Date.now());
+    log(`GMAIL tool_mode_changed user=${user.id} tool=${name} mode=${body.mode}`);
+    return reply(res, 200, { name, mode: perms.all(user.id)[name] }, cors);
+  }
+
+  async function handleGmailDisconnect(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (req.method !== 'POST') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'POST', ...cors });
+    }
+    req.resume();
+    if (!deps.gmail) return reply(res, 503, { error: 'gmail_disabled' }, cors);
+    return reply(res, 200, await disconnectFlow(deps.gmail, user.id), cors);
+  }
+
   async function handleMe(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<number> {
     const store = deps.accounts;
     const user = store ? resolveSession(store, bearerToken(header(req, 'authorization')) ?? '') : null;
@@ -1461,6 +1600,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         ? AVATAR_MAX_BYTES + 1024
         : route?.limit === 'chat'
         ? config.chatMaxBodyBytes
+        : route?.limit === 'image'
+          ? config.imageMaxBodyBytes
         : route?.limit === 'upload'
           ? config.uploadMaxBodyBytes
           : isMessageRoute
@@ -1470,7 +1611,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (Number.isFinite(contentLength) && contentLength > limit) {
       req.resume();
       // Prilozi imaju svoj kod, da aplikacija prikaže veličinu, a ne grešku mreže.
-      return reply(res, 413, { error: path === '/upload' ? 'too_large' : 'payload_too_large' }, cors);
+      return reply(res, 413, { error: path === '/upload' || path === '/attachments/image' ? 'too_large' : 'payload_too_large' }, cors);
     }
 
     // 5) Sesija za sve rute osim javnih (zdravlje i prijava). SERVER_TOKEN se ovdje NE prihvata.
@@ -1487,6 +1628,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (path === '/auth/login') return handleLogin(req, res, cors);
     if (path === '/auth/logout') return handleLogout(req, res, cors);
     if (path === '/auth/me') return handleMe(req, res, cors);
+    if (path === '/oauth/google/start') return handleGoogleStart(req, res, new URL(req.url ?? '/', 'http://localhost'));
+    if (path === '/oauth/google/callback') return handleGoogleCallback(req, res, new URL(req.url ?? '/', 'http://localhost'));
+    if (path === '/api/gmail/status') return handleGmailStatus(res, cors, user as ResolvedUser);
+    if (path === '/api/gmail/disconnect') return handleGmailDisconnect(req, res, cors, user as ResolvedUser);
+    if (path === '/api/gmail/tools') {
+      if (req.method !== 'GET') {
+        req.resume();
+        return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET', ...cors });
+      }
+      return handleGmailToolsList(res, cors, user as ResolvedUser);
+    }
+    const gmailToolMatch = /^\/api\/gmail\/tools\/([a-z_]+)$/.exec(path);
+    if (gmailToolMatch) return handleGmailToolMode(req, res, cors, user as ResolvedUser, gmailToolMatch[1]);
     if (path === '/auth/profile') return handleProfile(req, res, cors, user as ResolvedUser);
     if (path === '/auth/avatar') return handleAvatar(req, res, cors, user as ResolvedUser);
     if (path === '/admin/users' || path.startsWith('/admin/users/')) return handleAdminUsers(req, res, cors, user as ResolvedUser, path);
@@ -1515,6 +1669,13 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     }
     if (path === '/chat') return handleChat(req, res, cors, user as ResolvedUser);
     if (path === '/tool/confirm') return handleConfirm(req, res, cors);
+    if (path === '/attachments/image') {
+      if (!deps.attachments) {
+        req.resume();
+        return reply(res, 503, { error: 'attachments_disabled' }, cors);
+      }
+      return handleImageUpload(req, res, cors, user as ResolvedUser);
+    }
     if (path === '/upload') {
       if (!deps.attachments) {
         req.resume();

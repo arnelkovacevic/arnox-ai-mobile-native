@@ -554,7 +554,7 @@ export interface AttachmentRow {
   id: number;
   serverId: number;
   conversationId: number;
-  kind: 'pdf' | 'csv' | 'xlsx';
+  kind: 'pdf' | 'csv' | 'xlsx' | 'image';
   name: string;
   size: number;
   units: number;
@@ -565,7 +565,7 @@ export interface AttachmentRow {
 
 export interface NewAttachment {
   serverId: number;
-  kind: 'pdf' | 'csv' | 'xlsx';
+  kind: 'pdf' | 'csv' | 'xlsx' | 'image';
   name: string;
   size: number;
   units: number;

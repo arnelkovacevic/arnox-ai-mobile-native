@@ -23,6 +23,7 @@ export interface ServerConfig {
   // Batch poruka i izmjena poruke (sinkronizacija): najviše 1 MB.
   syncMaxBodyBytes: number;
   uploadMaxBodyBytes: number;
+  imageMaxBodyBytes: number;
   // Baza priloga (SQLite). Relativno na radni folder servera; folder data/ je u .gitignore.
   attachmentsDbPath: string;
   // Baza računa i sesija (SQLite). Relativno na radni folder servera; data/ je u .gitignore.
@@ -115,6 +116,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     chatMaxBodyBytes: parsePositiveInt(env.CHAT_MAX_BODY_BYTES, 65536, 'CHAT_MAX_BODY_BYTES'),
     syncMaxBodyBytes: parsePositiveInt(env.SYNC_MAX_BODY_BYTES, 1048576, 'SYNC_MAX_BODY_BYTES'),
     uploadMaxBodyBytes: UPLOAD_MAX_BYTES + 65536,
+    // Slika kao base64 u JSON-u: 10 MB sirovih bajtova je oko 13,4 MB base64, pa se dodaje mala rezerva.
+    imageMaxBodyBytes: Math.ceil((UPLOAD_MAX_BYTES * 4) / 3) + 65536,
     accountsDbPath: env.DB_PATH && env.DB_PATH.trim() !== '' ? env.DB_PATH.trim() : 'data/arnox.db',
     attachmentsDbPath: env.ATTACHMENTS_DB && env.ATTACHMENTS_DB.trim() !== '' ? env.ATTACHMENTS_DB.trim() : 'data/attachments.sqlite',
   };

@@ -63,7 +63,8 @@ import { loadAccount } from '@/storage/account';
 import { syncBeforeStream } from '@/sync/engine';
 import { attachErrorText } from './attachments-state';
 import type { StatusState } from '@/chat/status-state';
-import { deleteAttachment, uploadAttachment, type PickedFile } from '@/api/attachments';
+import { deleteAttachment, uploadAttachment, uploadImage, type PickedFile } from '@/api/attachments';
+import { IMAGE_MAX_BYTES, base64Bytes, prepareImage } from '@/attachments/prepare-image';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -319,8 +320,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       // Prilozi idu modelu samo kad je pretraga priloga uključena (inače model ne vidi prilog).
       // Prilozi poslane poruke dolaze kroz opts (oni više ne čekaju u traci).
       const sendRows = opts?.attachments ?? attachmentsRef.current;
+      // Slike ne idu u alat za pretragu priloga (nemaju tekst); idu kao attachment_ids uz poruku.
       const attachIds = attachmentsSentToModel(toolsRef.current, supportsToolsRef.current, toolsOffRef.current, sendRows.length)
-        ? sendRows.map((a) => a.serverId)
+        ? sendRows.filter((a) => a.kind !== 'image').map((a) => a.serverId)
         : [];
       // Dijagnostika za razvoj: broj priloga i stanje alata (bez sadržaja).
       if (__DEV__) {
@@ -699,6 +701,36 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     [db, onNotice, t]
   );
 
+  // Slika iz galerije ili kamere: smanjenje na 1024 px, upload (zasebna ruta), pa lokalni zapis kao kod priloga.
+  const attachImage = useCallback(
+    async (picked: { uri: string; width?: number; height?: number }) => {
+      const id = chatIdRef.current;
+      if (id === null) return;
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!serverUrl || !token) {
+        onNotice(t('serverNotConfigured'), 'error');
+        return;
+      }
+      setAttaching(true);
+      try {
+        const img = await prepareImage(picked.uri, picked.width, picked.height);
+        if (base64Bytes(img.data) > IMAGE_MAX_BYTES) throw { code: 'too_large' };
+        const name = `Slika-${new Date().toISOString().slice(0, 10)}.jpg`;
+        const up = await uploadImage(serverUrl, token, img, name);
+        await addAttachment(db, id, up);
+        const rows = await listAttachments(db, id);
+        attachmentsRef.current = rows;
+        setAttachments(rows);
+      } catch (err) {
+        onNotice(attachErrorText(err, t), 'error');
+      } finally {
+        setAttaching(false);
+      }
+    },
+    [db, onNotice, t]
+  );
+
   // Brisanje priloga: prvo na serveru (ako ne uspije, lokalni zapis ostaje), pa lokalno.
   const removeAttachment = useCallback(
     async (row: AttachmentRow) => {
@@ -825,6 +857,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     attachments,
     attaching,
     attachFile,
+    attachImage,
     removeAttachment,
     attachmentsOff: attachments.length > 0 && !attachmentsSentToModel(toolsEnabled, supportsTools, toolsOff, attachments.length),
     liveTools,

@@ -30,6 +30,8 @@ export interface OllamaMessage {
   content: string;
   tool_calls?: OllamaToolCall[];
   tool_name?: string;
+  // Slike uz poruku (base64, bez data-URL prefiksa). Samo za modele sa vision podrškom.
+  images?: string[];
 }
 
 export interface OllamaChatRequest {
@@ -94,6 +96,9 @@ export async function* parseNdjson(body: ReadableStream<Uint8Array>): AsyncGener
   }
 }
 
+// Sposobnosti modela se ne mijenjaju često: keš od 10 minuta. Neuspjeli zahtjevi se ne keširaju.
+export const CAPABILITIES_TTL_MS = 10 * 60_000;
+
 export function createOllamaClient(
   baseUrl: string = OLLAMA_BASE_URL,
   timeoutMs = 5000,
@@ -101,6 +106,7 @@ export function createOllamaClient(
 ): OllamaClient {
   assertLoopback(baseUrl);
   const base = baseUrl.replace(/\/+$/, '');
+  const capsCache = new Map<string, { value: string[]; expiresAt: number }>();
 
   async function request(path: string, init?: RequestInit): Promise<unknown> {
     const res = await fetchImpl(`${base}${path}`, {
@@ -131,13 +137,18 @@ export function createOllamaClient(
     },
 
     async capabilities(model: string) {
+      const hit = capsCache.get(model);
+      if (hit && hit.expiresAt > Date.now()) return hit.value;
+      // Neuspjeh (izuzetak) se propagira i ne ulazi u keš.
       const data = (await request('/api/show', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model }),
       })) as { capabilities?: unknown };
       if (!Array.isArray(data.capabilities)) return [];
-      return data.capabilities.filter((c): c is string => typeof c === 'string');
+      const value = data.capabilities.filter((c): c is string => typeof c === 'string');
+      capsCache.set(model, { value, expiresAt: Date.now() + CAPABILITIES_TTL_MS });
+      return value;
     },
 
     async chatStream(body, signal) {

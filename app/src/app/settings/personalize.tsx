@@ -11,6 +11,8 @@ import { getCalendarState } from '@/api/calendar';
 import { getRemindersState } from '@/api/reminders';
 import { getContactsState } from '@/api/contacts';
 import { getLocationState } from '@/api/location';
+import { getGmailStatus } from '@/api/gmail';
+import { GmailLogo } from '@/components/gmail-logo';
 import { calendarSummaryKey } from '@/calendar/summary';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
 
@@ -35,6 +37,7 @@ export default function PersonalizeSettings() {
   const [remSummary, setRemSummary] = useState<TKey>('calSummaryOff');
   const [conSummary, setConSummary] = useState<TKey>('calSummaryOff');
   const [locSummary, setLocSummary] = useState<TKey>('calSummaryOff');
+  const [gmailSummary, setGmailSummary] = useState<TKey>('gmailSummaryNot');
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const id = setTimeout(() => {
@@ -63,6 +66,12 @@ export default function PersonalizeSettings() {
         try {
           const loc = await getLocationState(url, token);
           setLocSummary(calendarSummaryKey(loc.read_mode, 'never'));
+        } catch {
+          // Bez veze ostaje zadnji prikaz.
+        }
+        try {
+          const g = await getGmailStatus(url, token);
+          setGmailSummary(g.connected ? 'gmailSummaryConnected' : 'gmailSummaryNot');
         } catch {
           // Bez veze ostaje zadnji prikaz.
         }
@@ -120,13 +129,19 @@ export default function PersonalizeSettings() {
               value={t(locSummary)}
               chevron
               onPress={() => router.push('/settings/location')}
+            />
+            <Row
+              label={t('gmailTitle')}
+              iconNode={<GmailLogo size={32} />}
+              value={t(gmailSummary)}
+              chevron
+              onPress={() => router.push('/settings/gmail')}
               last
             />
           </Section>
         ) : null}
 
         <Section footer={t('connectHint')}>
-          <Row label={t('connEmail')} icon="mail" iconTile={TILE.mail} value={t('connectSoon')} disabled />
           <Row label={t('connPasswords')} icon="key" iconTile={TILE.passwords} value={t('connectSoon')} disabled last />
         </Section>
       </ScrollView>
