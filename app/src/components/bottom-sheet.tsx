@@ -12,11 +12,13 @@ import { useKeyboardHeight } from '@/components/use-keyboard-height';
 interface Props {
   visible: boolean;
   title: string;
+  // Ikona uz naslov (npr. ikona modela). Opcionalno.
+  titleIcon?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function BottomSheet({ visible, title, onClose, children }: Props) {
+export function BottomSheet({ visible, title, titleIcon, onClose, children }: Props) {
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [dragY] = useState(() => new Animated.Value(0));
@@ -87,9 +89,12 @@ export function BottomSheet({ visible, title, onClose, children }: Props) {
             <View style={styles.handle} />
             <View style={styles.header}>
             <View style={styles.spacer} />
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
+            <View style={styles.titleRow}>
+              {titleIcon ? <View style={styles.titleIcon}>{titleIcon}</View> : null}
+              <Text style={[styles.title, titleIcon ? styles.titleWithIcon : null]} numberOfLines={1}>
+                {title}
+              </Text>
+            </View>
               <Pressable style={styles.glass} onPress={dismiss} hitSlop={8} accessibilityLabel="close">
                 <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
                 <Ionicons name="close" size={18} color={colors.icon} />
@@ -156,6 +161,23 @@ function makeStyles(c: Palette) {
       justifyContent: 'center',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
+    },
+    titleRow: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    titleIcon: {
+      width: 26,
+      height: 26,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    titleWithIcon: {
+      flex: 0,
+      flexShrink: 1,
     },
     title: {
       flex: 1,

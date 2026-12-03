@@ -120,6 +120,58 @@ test('/models vraća modele sa supports_tools i supports_vision', async () => {
   }
 });
 
+test('/models/info vraća sažetak modela bez template-a i modelfile-a', async () => {
+  fake.setMode('ok');
+  await start(config());
+  try {
+    const res = await fetch(base + '/models/info?name=alfa%3A1b', { headers: { Authorization: `Bearer ${AUTH.token}` } });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(!text.includes('TAJNI'), 'template, modelfile i parametri ne smiju izaći iz servera');
+    const body = JSON.parse(text) as Record<string, unknown>;
+    assert.deepEqual(body, {
+      name: 'alfa:1b',
+      family: 'alfa',
+      parameter_size: '1B',
+      quantization_level: 'Q4_K_M',
+      context_length: 8192,
+      capabilities: ['completion', 'tools', 'thinking'],
+    });
+  } finally {
+    await stop();
+  }
+});
+
+test('/models/info: nepoznat model 404, bez naziva 400, bez sesije 401', async () => {
+  fake.setMode('ok');
+  await start(config());
+  try {
+    const missing = await fetch(base + '/models/info?name=nema%3A1b', { headers: { Authorization: `Bearer ${AUTH.token}` } });
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: 'model_not_found' });
+    const empty = await fetch(base + '/models/info', { headers: { Authorization: `Bearer ${AUTH.token}` } });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: 'invalid_model' });
+    const anon = await fetch(base + '/models/info?name=alfa%3A1b');
+    assert.equal(anon.status, 401);
+  } finally {
+    await stop();
+  }
+});
+
+test('/models/info kad Ollama padne: 503 (ne keširaj grešku)', async () => {
+  fake.setMode('show-fails');
+  await start(config());
+  try {
+    const res = await fetch(base + '/models/info?name=alfa%3A1b', { headers: { Authorization: `Bearer ${AUTH.token}` } });
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ollama_unavailable' });
+  } finally {
+    await stop();
+    fake.setMode('ok');
+  }
+});
+
 test('/models kad Ollama nije dostupna: 503', async () => {
   fake.setMode('down');
   await start(config());

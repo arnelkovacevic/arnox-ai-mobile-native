@@ -119,6 +119,7 @@ const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'uploa
   '/pairing-code': { methods: ['GET'], limit: 'get' },
   '/chat/stop': { methods: ['POST'], limit: 'get' },
   '/models': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/models/info': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/chat': { methods: ['POST'], limit: 'chat' },
   '/tool/confirm': { methods: ['POST'], limit: 'get' },
   '/upload': { methods: ['POST'], limit: 'upload' },
@@ -1796,6 +1797,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         });
       }
       return reply(res, 200, { models }, cors);
+    }
+
+    // Detalji jednog modela (Postavke → hub): sažetak iz Ollame. Nema template-a, modelfile-a ni parametara.
+    if (path === '/models/info') {
+      const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('name')?.trim() ?? '';
+      if (name === '' || name.length > 200) return reply(res, 400, { error: 'invalid_model' }, cors);
+      try {
+        const d = await ollama.details(name);
+        return reply(res, 200, { name, ...d }, cors);
+      } catch (err) {
+        if (err instanceof OllamaHttpError && err.status === 404) return reply(res, 404, { error: 'model_not_found' }, cors);
+        return reply(res, 503, { error: 'ollama_unavailable' }, cors);
+      }
     }
 
     req.resume();

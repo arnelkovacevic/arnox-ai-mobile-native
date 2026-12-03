@@ -1,16 +1,19 @@
 // Hub modela: pregled modela na serveru i njihovih mogućnosti (alati, slika). Samo čitanje;
-// izbor modela je u razgovoru (pilula s nazivom modela).
+// izbor modela je u razgovoru (pilula s nazivom modela). Dodir na model otvara detalje iz Ollame.
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchModels, type ModelsResult } from '@/api/models';
+import { fetchModelInfo, fetchModels, type ModelInfoResult, type ModelsResult } from '@/api/models';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
+import { BottomSheet } from '@/components/bottom-sheet';
 import { ModelIcon } from '@/components/model-icons';
 import { modelIconFor } from '@/chat/model-icon';
+import { capabilityLines } from '@/chat/model-capabilities';
 import { useTheme } from '@/theme/theme';
 
 export default function HubScreen() {
@@ -20,6 +23,9 @@ export default function HubScreen() {
   const { colors } = useTheme();
   const styles = useSettingsStyles();
   const [state, setState] = useState<{ loading: boolean; result: ModelsResult | null }>({ loading: true, result: null });
+  // Model čiji su detalji otvoreni u donjem prozoru (null = zatvoren).
+  const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ loading: boolean; result: ModelInfoResult | null }>({ loading: false, result: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -38,7 +44,40 @@ export default function HubScreen() {
     };
   }, []);
 
+  // Detalji izabranog modela: svaki put iz servera (keš je na serveru, 10 min).
+  useEffect(() => {
+    if (selected === null) return;
+    let cancelled = false;
+    (async () => {
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!serverUrl || !token) {
+        if (!cancelled) setDetail({ loading: false, result: { ok: false, code: 'unreachable' } });
+        return;
+      }
+      const result = await fetchModelInfo(serverUrl, token, selected);
+      if (!cancelled) setDetail({ loading: false, result });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  // Otvaranje: odmah prikaži učitavanje, pa effect dohvaća detalje za izabrani model.
+  function openDetail(name: string) {
+    setDetail({ loading: true, result: null });
+    setSelected(name);
+  }
+
   const models = state.result?.ok ? state.result.models : [];
+  const lines = detail.result?.ok ? capabilityLines(detail.result.info.capabilities) : null;
+  // Ikona izabranog modela: ista kao u listi (Gemma, Qwen), a za ostale kocka.
+  const selectedKind = selected ? modelIconFor(selected) : null;
+  const selectedIcon = selectedKind ? (
+    <ModelIcon kind={selectedKind} size={24} />
+  ) : (
+    <Ionicons name="cube-outline" size={22} color={colors.icon} />
+  );
 
   return (
     <View style={[styles.page, { paddingTop: top + 8 }]}>
@@ -69,6 +108,7 @@ export default function HubScreen() {
                   icon="cube-outline"
                   iconNode={kind ? <ModelIcon kind={kind} size={22} /> : undefined}
                   value={caps || '—'}
+                  onPress={() => openDetail(m.name)}
                   last={index === models.length - 1}
                 />
               );
@@ -76,6 +116,58 @@ export default function HubScreen() {
           </Section>
         )}
       </ScrollView>
+
+      <BottomSheet
+        visible={selected !== null}
+        title={selected ?? ''}
+        titleIcon={selected !== null ? selectedIcon : undefined}
+        onClose={() => setSelected(null)}
+      >
+        {detail.loading ? (
+          <ActivityIndicator color={colors.textSecondary} style={{ marginVertical: 24 }} />
+        ) : detail.result && !detail.result.ok ? (
+          <Text style={{ color: colors.danger, textAlign: 'center', marginVertical: 24, paddingHorizontal: 12 }}>
+            {t(detail.result.code === 'not_found' ? 'modelInfoNotFound' : 'modelInfoError')}
+          </Text>
+        ) : detail.result?.ok && lines ? (
+          <View>
+            <Section>
+              <Row label={t('modelInfoFamily')} value={detail.result.info.family ?? '—'} />
+              <Row label={t('modelInfoSize')} value={detail.result.info.parameterSize ?? '—'} />
+              <Row label={t('modelInfoQuant')} value={detail.result.info.quantization ?? '—'} />
+              <Row
+                label={t('modelInfoContext')}
+                value={
+                  detail.result.info.contextLength !== null
+                    ? t('modelInfoTokens', { n: detail.result.info.contextLength.toLocaleString() })
+                    : '—'
+                }
+                last
+              />
+            </Section>
+            <Text style={{ color: colors.textSecondary, marginHorizontal: 22, marginTop: 16, marginBottom: 6, fontSize: 13 }}>
+              {t('modelInfoCan')}
+            </Text>
+            <Section>
+              {lines.can.length === 0 ? (
+                <Row label="—" last />
+              ) : (
+                lines.can.map((key: TKey, i) => <Row key={key} label={t(key)} last={i === lines.can.length - 1} />)
+              )}
+            </Section>
+            <Text style={{ color: colors.textSecondary, marginHorizontal: 22, marginTop: 16, marginBottom: 6, fontSize: 13 }}>
+              {t('modelInfoCannot')}
+            </Text>
+            <Section>
+              {lines.cannot.length === 0 ? (
+                <Row label="—" last />
+              ) : (
+                lines.cannot.map((key: TKey, i) => <Row key={key} label={t(key)} last={i === lines.cannot.length - 1} />)
+              )}
+            </Section>
+          </View>
+        ) : null}
+      </BottomSheet>
     </View>
   );
 }

@@ -49,10 +49,20 @@ export class OllamaHttpError extends Error {
   }
 }
 
+// Sažetak modela iz /api/show. Namjerno bez template-a, modelfile-a i parametara (mogu sadržavati system prompt).
+export interface OllamaModelDetails {
+  family: string | null;
+  parameter_size: string | null;
+  quantization_level: string | null;
+  context_length: number | null;
+  capabilities: string[];
+}
+
 export interface OllamaClient {
   version(): Promise<string>;
   listModels(): Promise<OllamaModelInfo[]>;
   capabilities(model: string): Promise<string[]>;
+  details(model: string): Promise<OllamaModelDetails>;
   // Vraća niz NDJSON chunkova. Prekid se radi preko signal-a.
   chatStream(body: OllamaChatRequest, signal: AbortSignal): Promise<AsyncGenerator<OllamaChatChunk>>;
 }
@@ -96,8 +106,37 @@ export async function* parseNdjson(body: ReadableStream<Uint8Array>): AsyncGener
   }
 }
 
-// Sposobnosti modela se ne mijenjaju često: keš od 10 minuta. Neuspjeli zahtjevi se ne keširaju.
+// Podaci o modelu (/api/show) se ne mijenjaju često: keš od 10 minuta. Neuspjeli zahtjevi se ne keširaju.
 export const CAPABILITIES_TTL_MS = 10 * 60_000;
+
+// Izvlači sažetak iz odgovora /api/show. Sve provjere su tolerantne: nepoznato polje je null, ne greška.
+export function parseShowResponse(data: unknown): OllamaModelDetails {
+  const root = (data ?? {}) as {
+    details?: Record<string, unknown>;
+    model_info?: Record<string, unknown>;
+    capabilities?: unknown;
+  };
+  const details = root.details ?? {};
+  const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  // Ključ je prefiksiran arhitekturom (npr. "gemma4.context_length"), pa tražimo po sufiksu.
+  let contextLength: number | null = null;
+  for (const [key, value] of Object.entries(root.model_info ?? {})) {
+    if (key.endsWith('.context_length') && typeof value === 'number' && Number.isFinite(value)) {
+      contextLength = value;
+      break;
+    }
+  }
+  const capabilities = Array.isArray(root.capabilities)
+    ? root.capabilities.filter((c): c is string => typeof c === 'string')
+    : [];
+  return {
+    family: str(details.family),
+    parameter_size: str(details.parameter_size),
+    quantization_level: str(details.quantization_level),
+    context_length: contextLength,
+    capabilities,
+  };
+}
 
 export function createOllamaClient(
   baseUrl: string = OLLAMA_BASE_URL,
@@ -106,7 +145,7 @@ export function createOllamaClient(
 ): OllamaClient {
   assertLoopback(baseUrl);
   const base = baseUrl.replace(/\/+$/, '');
-  const capsCache = new Map<string, { value: string[]; expiresAt: number }>();
+  const showCache = new Map<string, { value: OllamaModelDetails; expiresAt: number }>();
 
   async function request(path: string, init?: RequestInit): Promise<unknown> {
     const res = await fetchImpl(`${base}${path}`, {
@@ -115,6 +154,20 @@ export function createOllamaClient(
     });
     if (!res.ok) throw new OllamaHttpError(res.status);
     return res.json();
+  }
+
+  // Jedan /api/show poziv po modelu (keš). Neuspjeh (izuzetak) se propagira i ne ulazi u keš.
+  async function details(model: string): Promise<OllamaModelDetails> {
+    const hit = showCache.get(model);
+    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    const data = await request('/api/show', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    });
+    const value = parseShowResponse(data);
+    showCache.set(model, { value, expiresAt: Date.now() + CAPABILITIES_TTL_MS });
+    return value;
   }
 
   return {
@@ -136,19 +189,10 @@ export function createOllamaClient(
       }));
     },
 
+    details,
+
     async capabilities(model: string) {
-      const hit = capsCache.get(model);
-      if (hit && hit.expiresAt > Date.now()) return hit.value;
-      // Neuspjeh (izuzetak) se propagira i ne ulazi u keš.
-      const data = (await request('/api/show', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
-      })) as { capabilities?: unknown };
-      if (!Array.isArray(data.capabilities)) return [];
-      const value = data.capabilities.filter((c): c is string => typeof c === 'string');
-      capsCache.set(model, { value, expiresAt: Date.now() + CAPABILITIES_TTL_MS });
-      return value;
+      return (await details(model)).capabilities;
     },
 
     async chatStream(body, signal) {

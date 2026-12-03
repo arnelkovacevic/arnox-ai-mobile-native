@@ -187,7 +187,15 @@ export async function startFakeOllama(): Promise<FakeOllama> {
         if (mode === 'show-fails') return send(500, { error: 'boom' });
         const model = (JSON.parse(raw || '{}') as { model?: string }).model ?? '';
         if (!(model in CAPABILITIES)) return send(404, { error: 'model not found' });
-        return send(200, { capabilities: CAPABILITIES[model] });
+        // Kao prava Ollama: uz sposobnosti stižu i template, modelfile i parametri (ne smiju ići klijentu).
+        return send(200, {
+          capabilities: CAPABILITIES[model],
+          details: { family: 'alfa', parameter_size: '1B', quantization_level: 'Q4_K_M' },
+          model_info: { 'alfa.context_length': 8192, 'general.architecture': 'alfa' },
+          template: 'TAJNI_TEMPLATE',
+          modelfile: 'TAJNI_MODELFILE',
+          parameters: 'TAJNI_PARAMS',
+        });
       });
       return;
     }

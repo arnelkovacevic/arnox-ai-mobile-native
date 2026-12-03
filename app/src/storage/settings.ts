@@ -42,7 +42,7 @@ export function setFlag(key: string, value: boolean): void {
 }
 
 
-const DEFAULT_MODEL = 'qwen3.5:4b';
+const DEFAULT_MODEL = 'Gemma4-2b:q4';
 
 export interface SettingsDb {
   runAsync(sql: string, ...params: (string | number | null)[]): Promise<unknown>;
@@ -110,8 +110,13 @@ export function setAppearance(mode: AppearanceMode): void {
   persist(KEY_APPEARANCE, mode);
 }
 
+// Nazivi modela koji više ne postoje na serveru (preimenovani). Sačuvani naziv se za njih ignoriše.
+const RETIRED_MODELS = ['qwen3.5:4b'];
+
 export function getModel(): string {
-  return cache.get(KEY_MODEL) ?? DEFAULT_MODEL;
+  const saved = cache.get(KEY_MODEL);
+  if (!saved || RETIRED_MODELS.includes(saved)) return DEFAULT_MODEL;
+  return saved;
 }
 
 export function setModel(name: string): void {

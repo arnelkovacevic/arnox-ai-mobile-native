@@ -29,6 +29,7 @@ import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
 import { PlanetMark } from '@/components/intro-planet';
 import { ImageViewerProvider } from '@/components/image-viewer';
+import { EdgeGlow } from '@/components/edge-glow';
 import { useAppDrawer } from '@/components/app-drawer';
 import { StatusLine } from '@/components/status-line';
 import { ToolDetailProvider, ToolUsedRows } from '@/components/tool-used-rows';
@@ -505,6 +506,7 @@ export function ChatScreen({ chatId }: Props) {
         </View>
       </View>
 
+      {empty ? <EdgeGlow /> : null}
       {empty ? (
         // ScrollView: kad se otvori tastatura prostor se smanji, pa se sadržaj skroluje
         // umjesto da izađe gore pod naslov (naziv chata).

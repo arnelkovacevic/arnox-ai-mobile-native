@@ -21,17 +21,22 @@ describe('settings (SQLite)', () => {
     await loadSettings(db);
   });
 
-  it('zadani model je qwen3.5:4b dok se ne promijeni', async () => {
-    expect(getModel()).toBe('qwen3.5:4b');
+  it('zadani model je Gemma4-2b:q4 dok se ne promijeni', async () => {
+    expect(getModel()).toBe('Gemma4-2b:q4');
     setModel('  qwen2.5-coder:3b ');
     expect(getModel()).toBe('qwen2.5-coder:3b');
     await flushSettings();
   });
 
   it('prazan naziv modela se ignoriše', () => {
-    setModel('qwen3.5:4b');
+    setModel('qwen2.5-coder:3b');
     setModel('   ');
-    expect(getModel()).toBe('qwen3.5:4b');
+    expect(getModel()).toBe('qwen2.5-coder:3b');
+  });
+
+  it('preimenovani model (qwen3.5:4b) se ignoriše i vraća se zadani', () => {
+    setModel('qwen3.5:4b');
+    expect(getModel()).toBe('Gemma4-2b:q4');
   });
 
   it('sprema ispravnu adresu u normalizovanom obliku', () => {
