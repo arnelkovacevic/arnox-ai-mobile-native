@@ -26,6 +26,7 @@ import { syncConversationDelete, syncConversationUpdate } from '@/chat/sync';
 import { useConversations } from '@/chat/use-conversations';
 import { notifyConversationsChanged } from '@/chat/conversationsStore';
 import { profileInitials } from '@/profile/initials';
+import { imagesOfConversation, purgeImagesNow } from '@/attachments/image-cleanup';
 
 
 const brandMark = require('@/assets/images/logo.png');
@@ -135,6 +136,7 @@ export function DrawerContent() {
     // UUID se uzima prije lokalnog brisanja, da se isti razgovor obriše i na serveru.
     const uuid = await getConversationUuid(db, item.id).catch(() => null);
     const ok = await callSafe(async () => {
+      await purgeImagesNow(db, await imagesOfConversation(db, item.id));
       await deleteConversation(db, item.id);
       return true;
     }, t('errorGeneric'));

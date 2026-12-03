@@ -32,7 +32,7 @@ export function AttachmentStrip({ items, attaching, modelCannotSee, onRemove }: 
           </View>
         ) : null}
         {items.map((a) => (
-          <AttachmentCard key={a.id} name={a.name} kind={a.kind} onRemove={() => onRemove(a)} />
+          <AttachmentCard key={a.id} name={a.name} kind={a.kind} serverId={a.serverId} onRemove={() => onRemove(a)} />
         ))}
       </ScrollView>
       {modelCannotSee && items.length > 0 ? <Text style={styles.note}>{t('attachToolOff')}</Text> : null}

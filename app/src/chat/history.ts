@@ -51,6 +51,7 @@ export type ErrorKey =
   | 'errInvalidRequest'
   | 'errStreamBroken'
   | 'errToolsUnsupported'
+  | 'errVisionUnsupported'
   | 'errToolLimit'
   | 'serverNotConfigured'
   | 'testNoToken'
@@ -88,6 +89,8 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errStreamBroken';
     case 'tools_unsupported':
       return 'errToolsUnsupported';
+    case 'vision_unsupported':
+      return 'errVisionUnsupported';
     case 'tool_limit':
       return 'errToolLimit';
     default:

@@ -75,6 +75,13 @@
           "cameraPermission": "Aplikacija koristi kameru za slikanje priloga u razgovoru."
         }
       ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "Aplikacija snima slike iz razgovora u tvoju galeriju, na tvoj zahtjev.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
       "expo-localization"
     ],
     "experiments": {

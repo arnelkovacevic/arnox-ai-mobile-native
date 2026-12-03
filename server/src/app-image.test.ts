@@ -146,3 +146,12 @@ test('logovi nemaju sadržaj slike ni base64', async () => {
   assert.ok(!joined.includes(sample), 'u logu ne smije biti base64');
   assert.ok(logs.some((l) => l.startsWith('IMAGE upload_ok')), 'upload se bilježi bez sadržaja');
 });
+
+// Model koji nije instaliran nije "bez vision podrške": daje model_not_found, a ne vision_unsupported.
+test('chat sa slikom za model koji nije instaliran: model_not_found (404)', async () => {
+  const id = (await upload({ data: JPEG.toString('base64'), mime: 'image/jpeg' })).body.id as number;
+  const r = await chat({ model: 'nepostojeci:1b', messages: [{ role: 'user', content: 'Zdravo' }], attachment_ids: [id] });
+  assert.equal(r.status, 404);
+  assert.match(r.text, /model_not_found/);
+  assert.doesNotMatch(r.text, /vision_unsupported/);
+});

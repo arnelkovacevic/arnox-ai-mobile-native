@@ -621,16 +621,18 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     // Samo zapis o uključenosti (bez sadržaja poruke): da se vidi zašto alat nije pozvan.
     log(`CHAT tools=${toolsOn ? 'on' : 'off'} web=${webOn ? 'on' : 'off'}`);
     if (toolsOn) {
-      const caps = await ollama.capabilities(body.model).catch(() => [] as string[]);
-      if (!caps.includes('tools')) {
+      const c = await modelCaps(body.model);
+      if (!c.ok) return reply(res, c.status, { error: c.error, model: body.model }, cors);
+      if (!c.caps.includes('tools')) {
         return reply(res, 400, { error: 'tools_unsupported', model: body.model }, cors);
       }
     }
     // Slike: samo modelu sa vision podrškom, i to prije nego što se otvori tok. Bajtovi se čitaju samo za vlasnika.
     let imageParts: string[] = [];
     if (imageIds.length > 0) {
-      const caps = await ollama.capabilities(body.model).catch(() => [] as string[]);
-      if (!caps.includes('vision')) return reply(res, 400, { error: 'vision_unsupported', model: body.model }, cors);
+      const c = await modelCaps(body.model);
+      if (!c.ok) return reply(res, c.status, { error: c.error, model: body.model }, cors);
+      if (!c.caps.includes('vision')) return reply(res, 400, { error: 'vision_unsupported', model: body.model }, cors);
       for (const id of imageIds) {
         const img = deps.attachments?.imageData(user.id, id);
         if (!img) return reply(res, 404, { error: 'not_found' }, cors);
@@ -1305,6 +1307,17 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     return 204;
   }
 
+  // Sposobnosti modela. Model koji nije instaliran (404) i nedostupna Ollama su različite greške,
+  // ne "model ne podržava alate" (prazna lista).
+  async function modelCaps(model: string): Promise<{ ok: true; caps: string[] } | { ok: false; status: number; error: string }> {
+    try {
+      return { ok: true, caps: await ollama.capabilities(model) };
+    } catch (err) {
+      if (err instanceof OllamaHttpError && err.status === 404) return { ok: false, status: 404, error: 'model_not_found' };
+      return { ok: false, status: 503, error: 'ollama_unavailable' };
+    }
+  }
+
   // Upload slike: JSON { data (base64), mime }. Tip se provjerava po sadržaju; sadržaj se ne logira.
   async function handleImageUpload(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
     let raw: string;
@@ -1683,6 +1696,23 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       }
       const r = await readUpload(req, deps.attachments, (user as ResolvedUser).id);
       return reply(res, r.status, r.body, cors);
+    }
+    // Čitanje slike (samo vlasnik). Tuđa, nepostojeća ili ne-slika daju 404.
+    const imageReadMatch = /^\/attachments\/(\d{1,12})\/image$/.exec(path);
+    if (imageReadMatch && method === 'GET') {
+      req.resume();
+      if (!deps.attachments) return reply(res, 503, { error: 'attachments_disabled' }, cors);
+      const img = deps.attachments.imageData((user as ResolvedUser).id, Number(imageReadMatch[1]));
+      if (!img) return reply(res, 404, { error: 'not_found' }, cors);
+      res.writeHead(200, {
+        'Content-Type': img.mime,
+        'Content-Length': String(img.data.length),
+        'Cache-Control': 'private, max-age=86400',
+        ...SECURITY_HEADERS,
+        ...cors,
+      });
+      res.end(img.data);
+      return 200;
     }
     const attachmentPath = /^\/attachments\/(\d{1,12})$/.exec(path);
     if (attachmentPath) {

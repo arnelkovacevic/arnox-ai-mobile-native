@@ -47,7 +47,7 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
         <View style={styles.userColumn}>
           {/* Prilozi poslani uz poruku: kartice iznad teksta, kao na slici 24. */}
           {message.attachments?.map((a) => (
-            <AttachmentCard key={a.id} name={a.name} kind={a.kind} />
+            <AttachmentCard key={a.id} name={a.name} kind={a.kind} serverId={a.serverId} />
           ))}
           {message.content ? (
             <View style={styles.userBubble}>

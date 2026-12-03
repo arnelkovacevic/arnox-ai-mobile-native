@@ -65,6 +65,8 @@ import { attachErrorText } from './attachments-state';
 import type { StatusState } from '@/chat/status-state';
 import { deleteAttachment, uploadAttachment, uploadImage, type PickedFile } from '@/api/attachments';
 import { IMAGE_MAX_BYTES, base64Bytes, prepareImage } from '@/attachments/prepare-image';
+import { deleteLocalImage, saveLocalImage } from '@/attachments/image-files';
+import { imagesAfterMessage, imagesOfMessages, purgeImagesNow } from '@/attachments/image-cleanup';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
@@ -580,6 +582,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     if (index === -1 || list[index].id === undefined) return;
     const target = list[index];
     try {
+      await purgeImagesNow(db, await imagesAfterMessage(db, id, target.id as number, false));
       await deleteMessagesAfter(db, id, target.id as number);
     } catch {
       onNotice(t('errorGeneric'), 'error');
@@ -613,6 +616,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       if (index === -1) return;
       try {
         await updateMessageContent(db, messageId, text);
+        await purgeImagesNow(db, await imagesAfterMessage(db, id, messageId, false));
         await deleteMessagesAfter(db, id, messageId);
       } catch {
         onNotice(t('errorGeneric'), 'error');
@@ -718,6 +722,36 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         if (base64Bytes(img.data) > IMAGE_MAX_BYTES) throw { code: 'too_large' };
         const name = `Slika-${new Date().toISOString().slice(0, 10)}.jpg`;
         const up = await uploadImage(serverUrl, token, img, name);
+        await saveLocalImage(up.serverId, img.data);
+        await addAttachment(db, id, up);
+        const rows = await listAttachments(db, id);
+        attachmentsRef.current = rows;
+        setAttachments(rows);
+      } catch (err) {
+        onNotice(attachErrorText(err, t), 'error');
+      } finally {
+        setAttaching(false);
+      }
+    },
+    [db, onNotice, t]
+  );
+
+  // Izmijenjena slika iz pregleda (base64): novi prilog, da se može ponovo poslati (original ostaje).
+  const attachBase64 = useCallback(
+    async (data: string) => {
+      const id = chatIdRef.current;
+      if (id === null) return;
+      const serverUrl = getServerUrl();
+      const token = await loadToken().catch(() => null);
+      if (!serverUrl || !token) {
+        onNotice(t('serverNotConfigured'), 'error');
+        return;
+      }
+      setAttaching(true);
+      try {
+        const name = `Slika-${new Date().toISOString().slice(0, 10)}.jpg`;
+        const up = await uploadImage(serverUrl, token, { data, mime: 'image/jpeg' }, name);
+        await saveLocalImage(up.serverId, data);
         await addAttachment(db, id, up);
         const rows = await listAttachments(db, id);
         attachmentsRef.current = rows;
@@ -742,6 +776,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         onNotice(attachErrorText(err, t), 'error');
         return;
       }
+      if (row.kind === 'image') await deleteLocalImage(row.serverId).catch(() => undefined);
       await deleteAttachmentRow(db, row.id);
       const rows = await listAttachments(db, row.conversationId);
       attachmentsRef.current = rows;
@@ -795,6 +830,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const removeOne = useCallback(
     async (messageId: number) => {
       try {
+        await purgeImagesNow(db, await imagesOfMessages(db, [messageId]));
         await deleteMessage(db, messageId);
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
       } catch {
@@ -813,6 +849,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       if (id === null || index === -1 || phaseRef.current !== 'idle') return null;
       const text = messagesRef.current[index].content;
       try {
+        await purgeImagesNow(db, await imagesAfterMessage(db, id, messageId, true));
         await rewindFrom(db, id, messageId);
       } catch {
         onNotice(t('errorGeneric'), 'error');
@@ -858,6 +895,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     attaching,
     attachFile,
     attachImage,
+    attachBase64,
     removeAttachment,
     attachmentsOff: attachments.length > 0 && !attachmentsSentToModel(toolsEnabled, supportsTools, toolsOff, attachments.length),
     liveTools,

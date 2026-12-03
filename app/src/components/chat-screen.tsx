@@ -28,6 +28,7 @@ import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
 import { PlanetMark } from '@/components/intro-planet';
+import { ImageViewerProvider } from '@/components/image-viewer';
 import { useAppDrawer } from '@/components/app-drawer';
 import { StatusLine } from '@/components/status-line';
 import { ToolDetailProvider, ToolUsedRows } from '@/components/tool-used-rows';
@@ -486,6 +487,7 @@ export function ChatScreen({ chatId }: Props) {
   return (
     <SourcesProvider>
     <ToolDetailProvider>
+    <ImageViewerProvider onResend={(data) => chat.attachBase64(data)}>
     <View style={styles.page}>
       <View style={[styles.topBar, { paddingTop: top + 6 }]}>
         <GlassIconButton onPress={openMenu} label={t('chats')} icon="menu" />
@@ -665,6 +667,7 @@ export function ChatScreen({ chatId }: Props) {
         onThinking={(on) => void chat.setThinking(on)}
       />
     </View>
+    </ImageViewerProvider>
     </ToolDetailProvider>
     </SourcesProvider>
   );

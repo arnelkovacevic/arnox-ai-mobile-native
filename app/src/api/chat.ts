@@ -20,6 +20,7 @@ export type ChatErrorCode =
   | 'network'
   | 'stream_broken'
   | 'tools_unsupported'
+  | 'vision_unsupported'
   | 'tool_limit'
   | 'server_error';
 
@@ -167,9 +168,12 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
 
   if (!res.ok) {
     let code = statusToCode(res.status);
-    if (res.status === 400) {
+    if (res.status === 400 || res.status === 404 || res.status === 503) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (body.error === 'tools_unsupported') code = 'tools_unsupported';
+      if (body.error === 'vision_unsupported') code = 'vision_unsupported';
+      if (body.error === 'model_not_found') code = 'model_not_found';
+      if (body.error === 'ollama_unavailable') code = 'ollama_unavailable';
     }
     throw new ChatError(code);
   }
