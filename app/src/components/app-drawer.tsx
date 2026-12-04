@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { usePathname } from 'expo-router';
+import { hapticSwipe } from '@/platform/feedback';
 import { DrawerContent } from '@/components/drawer-content';
 import { Layout } from '@/constants/tokens';
 import { useTheme } from '@/theme/theme';
@@ -100,6 +101,9 @@ function dragPan(progress: SharedValue<number>, startProgress: SharedValue<numbe
 function endPan(progress: SharedValue<number>, setOpen: (value: boolean) => void, velocityX: number) {
   'worklet';
   const to = velocityX > 500 ? 1 : velocityX < -500 ? 0 : progress.value > 0.5 ? 1 : 0;
+  // Vibracija samo kad prevlačenje zaista mijenja stanje (otvara ili zatvara meni).
+  const wasOpen = progress.value > 0.5;
+  if ((to === 1) !== wasOpen) runOnJS(hapticSwipe)();
   settleProgress(progress, setOpen, to);
 }
 

@@ -14,6 +14,7 @@ const MAX_OPACITY = 0.26; // subtilno: najjače pulsiranje
 const MIN_OPACITY = 0.09;
 const WAVE_MS = 6000; // jedan obilazak talasa po ivici
 const WAVE_COUNT = 1.5; // koliko talasa stane na jednu ivicu
+const INTRO_MS = 1400; // koliko traje lagano pojavljivanje iz pozadine
 const SEGMENTS = 24; // centara po ivici (segment je dvostruko širi i preklapa se sa susjedima)
 
 // Svaka ivica diše svojim tempom i sa svojim pomakom u startu, pa se boja ne gasi i ne pali svuda istovremeno.
@@ -97,6 +98,7 @@ export function EdgeGlow() {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [reduce, setReduce] = useState(false);
   const phase = useSharedValue(0); // položaj talasa (radijani)
+  const intro = useSharedValue(0); // pojavljivanje: 0 nevidljiv, 1 potpuno vidljiv
   const breathTop = useSharedValue(0); // disanje po ivici, 0..1
   const breathBottom = useSharedValue(0);
   const breathLeft = useSharedValue(0);
@@ -112,6 +114,11 @@ export function EdgeGlow() {
       alive = false;
     };
   }, []);
+
+  // Sjaj se lagano pojavi iz pozadine (ne odjednom kad se otvori prazan chat).
+  useEffect(() => {
+    intro.value = withTiming(1, { duration: INTRO_MS, easing: Easing.out(Easing.cubic) });
+  }, [intro]);
 
   useEffect(() => {
     if (reduce) return;
@@ -144,13 +151,15 @@ export function EdgeGlow() {
     }
   }
 
+  const introStyle = useAnimatedStyle(() => ({ opacity: intro.value }));
+
   return (
     <View
       style={StyleSheet.absoluteFill}
       pointerEvents="none"
       onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
     >
-      {segs}
+      <Animated.View style={[StyleSheet.absoluteFill, introStyle]}>{segs}</Animated.View>
     </View>
   );
 }
