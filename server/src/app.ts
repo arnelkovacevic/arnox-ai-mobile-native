@@ -40,6 +40,8 @@ import { CONTACT_TOOL_NAMES } from './contacts/tools.js';
 import { limitToolResult } from './tools/result-limit.js';
 import { languageNoteFor } from './tools/language-note.js';
 import { IMAGE_MAX_PER_MESSAGE, parseImageUpload } from './attachments/image.js';
+import { decodeBase64Strict } from './attachments/image.js';
+import { VOICE_MAX_BYTES, VOICE_MIMES, TranscribeError, type Transcriber } from './voice/transcribe.js';
 import { callbackFlow, disconnectFlow, startFlow, statusFlow, type GmailDeps } from './gmail/service.js';
 import { GMAIL_TOOL_NAMES, isGmailTool, TOOL_MODES, type ToolMode } from './gmail/permissions.js';
 import { ContactsStore, parseContactsBody } from './contacts/settings.js';
@@ -64,6 +66,8 @@ export interface AppDeps {
   idleTimeoutMs?: number;
   // Najduže trajanje jednog odgovora (ms). Zadano 10 minuta; za testove se može skratiti.
   jobTimeoutMs?: number;
+  // Prepisivanje glasa (whisper.cpp na Mac-u). Bez ovoga ruta vraća voice_unavailable.
+  transcriber?: Transcriber;
   // Postavke alata korisnika (za provjeru pri pozivu i uputu za web). Bez ovoga važe zadane vrijednosti.
   toolSettings?: ToolSettingsStore;
   // Alati (za testove se može zamijeniti). Podrazumijevano: now i calc.
@@ -113,7 +117,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'no-referrer',
 };
 
-const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'upload' | 'image' }> = {
+const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'upload' | 'image' | 'voice' }> = {
   '/health': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/ping': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/pairing-code': { methods: ['GET'], limit: 'get' },
@@ -125,6 +129,8 @@ const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'uploa
   '/upload': { methods: ['POST'], limit: 'upload' },
   // Slika (JSON, base64): posebna granica (10 MB sirovih bajtova), zasebno od priloga.
   '/attachments/image': { methods: ['POST'], limit: 'image' },
+  // Glas u tekst (JSON, base64 snimka): posebna granica, zasebno od slika.
+  '/voice/transcribe': { methods: ['POST'], limit: 'voice' },
   '/auth/login': { methods: ['POST'], limit: 'get' },
   '/auth/logout': { methods: ['POST'], limit: 'get' },
   '/auth/me': { methods: ['GET', 'HEAD'], limit: 'get' },
@@ -1338,6 +1344,38 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     return reply(res, 200, { id, kind: 'image', mime: parsed.mime, bytes: parsed.data.length }, cors);
   }
 
+  // Glas u tekst: JSON { data (base64), mime }. Snimak se ne čuva i ne loguje; odgovor je samo tekst.
+  async function handleVoiceTranscribe(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    if (!deps.transcriber) {
+      req.resume();
+      return reply(res, 503, { error: 'voice_unavailable' }, cors);
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, config.voiceMaxBodyBytes);
+    } catch {
+      return reply(res, 413, { error: 'too_large' }, cors);
+    }
+    const body = parseJsonOrNull(raw) as { data?: unknown; mime?: unknown } | null;
+    if (!body || typeof body !== 'object' || typeof body.mime !== 'string' || typeof body.data !== 'string') {
+      return reply(res, 400, { error: 'invalid_request' }, cors);
+    }
+    if (!(VOICE_MIMES as readonly string[]).includes(body.mime)) return reply(res, 415, { error: 'unsupported_type' }, cors);
+    const audio = decodeBase64Strict(body.data);
+    if (!audio) return reply(res, 400, { error: 'bad_data' }, cors);
+    if (audio.length > VOICE_MAX_BYTES) return reply(res, 413, { error: 'too_large' }, cors);
+    const started = Date.now();
+    try {
+      const text = await deps.transcriber.transcribe(audio, body.mime);
+      log(`VOICE ok user=${user.id} bytes=${audio.length} ms=${Date.now() - started}`);
+      return reply(res, 200, { text }, cors);
+    } catch (err) {
+      const code = err instanceof TranscribeError && err.code === 'timeout' ? 'voice_timeout' : 'voice_unavailable';
+      log(`VOICE failed user=${user.id} bytes=${audio.length} ms=${Date.now() - started} code=${code}`);
+      return reply(res, code === 'voice_timeout' ? 504 : 503, { error: code }, cors);
+    }
+  }
+
   // HTML odgovor za stranicu koju vidi korisnik u browseru (tekstovi su konstante, bez korisničkog unosa).
   function htmlPage(res: ServerResponse, status: number, title: string, body: string): number {
     res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
@@ -1616,6 +1654,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         ? config.chatMaxBodyBytes
         : route?.limit === 'image'
           ? config.imageMaxBodyBytes
+        : route?.limit === 'voice'
+          ? config.voiceMaxBodyBytes
         : route?.limit === 'upload'
           ? config.uploadMaxBodyBytes
           : isMessageRoute
@@ -1625,7 +1665,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (Number.isFinite(contentLength) && contentLength > limit) {
       req.resume();
       // Prilozi imaju svoj kod, da aplikacija prikaže veličinu, a ne grešku mreže.
-      return reply(res, 413, { error: path === '/upload' || path === '/attachments/image' ? 'too_large' : 'payload_too_large' }, cors);
+      return reply(res, 413, { error: path === '/upload' || path === '/attachments/image' || path === '/voice/transcribe' ? 'too_large' : 'payload_too_large' }, cors);
     }
 
     // 5) Sesija za sve rute osim javnih (zdravlje i prijava). SERVER_TOKEN se ovdje NE prihvata.
@@ -1689,6 +1729,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         return reply(res, 503, { error: 'attachments_disabled' }, cors);
       }
       return handleImageUpload(req, res, cors, user as ResolvedUser);
+    }
+    if (path === '/voice/transcribe') {
+      return handleVoiceTranscribe(req, res, cors, user as ResolvedUser);
     }
     if (path === '/upload') {
       if (!deps.attachments) {

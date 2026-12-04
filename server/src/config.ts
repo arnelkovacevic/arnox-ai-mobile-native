@@ -1,4 +1,5 @@
 // Učitavanje i provjera konfiguracije servera. Tajne se nikad ne ispisuju u porukama o greškama.
+import { VOICE_MAX_BYTES } from './voice/transcribe.js';
 
 export const API_VERSION = '1';
 
@@ -24,6 +25,12 @@ export interface ServerConfig {
   syncMaxBodyBytes: number;
   uploadMaxBodyBytes: number;
   imageMaxBodyBytes: number;
+  // Glas: snimak (base64 u JSON-u) do 8 MB, putanja do whisper.cpp modela, programi i rok za prepisivanje.
+  voiceMaxBodyBytes: number;
+  voiceModelPath: string;
+  voiceWhisperBin: string;
+  voiceConverterBin: string;
+  voiceTimeoutMs: number;
   // Baza priloga (SQLite). Relativno na radni folder servera; folder data/ je u .gitignore.
   attachmentsDbPath: string;
   // Baza računa i sesija (SQLite). Relativno na radni folder servera; data/ je u .gitignore.
@@ -118,6 +125,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     uploadMaxBodyBytes: UPLOAD_MAX_BYTES + 65536,
     // Slika kao base64 u JSON-u: 10 MB sirovih bajtova je oko 13,4 MB base64, pa se dodaje mala rezerva.
     imageMaxBodyBytes: Math.ceil((UPLOAD_MAX_BYTES * 4) / 3) + 65536,
+    voiceMaxBodyBytes: Math.ceil((VOICE_MAX_BYTES * 4) / 3) + 65536,
+    voiceModelPath: env.VOICE_MODEL_PATH && env.VOICE_MODEL_PATH.trim() !== '' ? env.VOICE_MODEL_PATH.trim() : 'data/whisper/ggml-small.bin',
+    voiceWhisperBin: env.VOICE_WHISPER_BIN && env.VOICE_WHISPER_BIN.trim() !== '' ? env.VOICE_WHISPER_BIN.trim() : 'whisper-cli',
+    voiceConverterBin: env.VOICE_CONVERTER_BIN && env.VOICE_CONVERTER_BIN.trim() !== '' ? env.VOICE_CONVERTER_BIN.trim() : 'afconvert',
+    voiceTimeoutMs: parsePositiveInt(env.VOICE_TIMEOUT_MS, 120000, 'VOICE_TIMEOUT_MS'),
     accountsDbPath: env.DB_PATH && env.DB_PATH.trim() !== '' ? env.DB_PATH.trim() : 'data/arnox.db',
     attachmentsDbPath: env.ATTACHMENTS_DB && env.ATTACHMENTS_DB.trim() !== '' ? env.ATTACHMENTS_DB.trim() : 'data/attachments.sqlite',
   };

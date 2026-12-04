@@ -82,7 +82,13 @@
           "isAccessMediaLocationEnabled": false
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Aplikacija koristi mikrofon za snimanje glasa koji se pretvara u tekst, na tvoj zahtjev."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

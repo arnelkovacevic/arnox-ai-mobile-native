@@ -32,6 +32,7 @@ import { realNet } from './tools/web-fetch.js';
 import { FaviconService } from './favicon/favicon.js';
 import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
+import { createWhisperTranscriber } from './voice/transcribe.js';
 
 if (existsSync('.env')) {
   process.loadEnvFile('.env');
@@ -108,10 +109,19 @@ function gmailToolsFor(userId: number) {
   return createGmailTools({ api: gmailApi, userId, log: (line) => console.log(line), now: () => Date.now() }, gmailPermissions.all(userId));
 }
 
+// Glas: whisper.cpp na ovom Mac-u (model i programi iz konfiguracije).
+const transcriber = createWhisperTranscriber({
+  whisperBin: config.voiceWhisperBin,
+  converterBin: config.voiceConverterBin,
+  modelPath: config.voiceModelPath,
+  timeoutMs: config.voiceTimeoutMs,
+});
+
 const app = createApp({
   config,
   toolSettings,
   ollama: createOllamaClient(),
+  transcriber,
   log: (line) => console.log(line),
   tools,
   accounts,
