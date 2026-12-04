@@ -290,6 +290,24 @@ ALTER TABLE attachments_v16 RENAME TO attachments;
 CREATE INDEX idx_attachments_conversation ON attachments (conversation_id);
 `,
   },
+  {
+    // Projekti (lokalno, bez servera): naziv i upute. Razgovor može biti u jednom projektu (project_id).
+    // Brisanje projekta vraća razgovore bez projekta (ON DELETE SET NULL), poruke ostaju.
+    version: 17,
+    sql: `
+CREATE TABLE projects (
+  id INTEGER PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  instructions TEXT NOT NULL DEFAULT '',
+  owner_user_id TEXT,
+  created_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+  updated_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+);
+CREATE INDEX idx_projects_owner ON projects (owner_user_id);
+ALTER TABLE conversations ADD COLUMN project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL;
+CREATE INDEX idx_conversations_project ON conversations (project_id);
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

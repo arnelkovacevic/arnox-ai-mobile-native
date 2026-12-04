@@ -3,6 +3,7 @@
 // pretragom/alatima (uskoro) i nazivom modela. Dugi pritisak na korisničku poruku: uredi, obriši, riavvolgi.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   AppState,
   FlatList,
   Keyboard,
@@ -68,9 +69,11 @@ function readToolSettingsCache(): ToolSettings | null {
 
 interface Props {
   chatId: number | null;
+  // Projekat za novi razgovor (null: bez projekta).
+  projectId?: number | null;
 }
 
-export function ChatScreen({ chatId }: Props) {
+export function ChatScreen({ chatId, projectId = null }: Props) {
   const router = useRouter();
   const drawer = useAppDrawer();
   const toast = useToast();
@@ -160,7 +163,7 @@ export function ChatScreen({ chatId }: Props) {
     [dialog, t]
   );
 
-  const chat = useChat({ chatId, onChatCreated, onNotice, onConfirmRequest });
+  const chat = useChat({ chatId, projectId, onChatCreated, onNotice, onConfirmRequest });
 
   // Dodavanje priloga: PDF, CSV ili XLSX, do 10 MB. Prilog pripada razgovoru (ne novom, još neposlanom).
   // Izbor se ne otvara iznad otvorenog prozora, dok je aplikacija u pozadini, niti dok je prethodni izbor u toku.
@@ -169,7 +172,7 @@ export function ChatScreen({ chatId }: Props) {
       toast.show(t('attachNoChat'));
       return;
     }
-    if (drawer.isOpen || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
+    if (drawer.isOpen() || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
       toast.show(t('attachCloseFirst'));
       return;
     }
@@ -203,7 +206,7 @@ export function ChatScreen({ chatId }: Props) {
       toast.show(t('attachNoChat'));
       return;
     }
-    if (drawer.isOpen || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
+    if (drawer.isOpen() || modelOpen || details !== null || msgMenu !== null || uncitedAt !== null) {
       toast.show(t('attachCloseFirst'));
       return;
     }
@@ -287,7 +290,9 @@ export function ChatScreen({ chatId }: Props) {
   }, [plusOpen]);
   const [modelOpen, setModelOpen] = useState(false);
   const busy = phase !== 'idle';
-  const empty = messages.length === 0 && !busy;
+  // Dok se postojeći razgovor učitava, nema "prazno stanje" (inače bi se nakratko pokazao novi chat).
+  const loading = !chat.ready;
+  const empty = !loading && messages.length === 0 && !busy;
   const lastBotId = [...messages].reverse().find((m) => m.role === 'bot')?.id;
   const labels = { user: t('chatUserLabel'), assistant: t('chatAssistantLabel') };
 
@@ -507,7 +512,11 @@ export function ChatScreen({ chatId }: Props) {
       </View>
 
       {empty ? <EdgeGlow /> : null}
-      {empty ? (
+      {loading ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={colors.textSecondary} />
+        </View>
+      ) : empty ? (
         // ScrollView: kad se otvori tastatura prostor se smanji, pa se sadržaj skroluje
         // umjesto da izađe gore pod naslov (naziv chata).
         <ScrollView
@@ -725,6 +734,11 @@ function makeStyles(c: Palette) {
       color: c.textSecondary,
       fontSize: Type.small,
       fontVariant: ['tabular-nums'],
+    },
+    loading: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     greetingScroll: {
       flex: 1,

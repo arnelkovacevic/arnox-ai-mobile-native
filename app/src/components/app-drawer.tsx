@@ -2,7 +2,7 @@
 // Razlog: ekrani drawer-a su na iOS-u i Androidu native (react-native-screens) i ignorišu zaobljene
 // uglove roditelja, pa glavni ekran ostaje oštar. Ovdje je glavni ekran običan View sa zaobljenim
 // lijevim uglovima i overflow: hidden, pa su uglovi kao na slici 16.
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
@@ -25,20 +25,29 @@ const RADIUS = 48;
 const DURATION = 260;
 
 interface DrawerApi {
-  // Da li je meni trenutno otvoren (ekrani mogu zatvoriti svoje izbornike kad se meni zatvori).
-  isOpen: boolean;
   open: () => void;
   close: () => void;
   toggle: () => void;
+  // Da li je meni otvoren (čita se u trenutku radnje, ne prati se u renderu).
+  isOpen: () => boolean;
 }
 
+// Radnje menija su stabilne (ne mijenjaju se pri otvaranju), pa ekrani koji ih koriste
+// (npr. chat) ne ponovo iscrtavaju kad se meni otvori ili zatvori.
 const DrawerContext = createContext<DrawerApi | null>(null);
+// Stanje otvorenosti, samo za komponente koje se moraju osvježiti kad se meni promijeni (sidebar).
+const DrawerOpenContext = createContext<boolean>(false);
 
 // Hook za ekrane koji otvaraju ili zatvaraju meni (npr. dugme hamburger).
 export function useAppDrawer(): DrawerApi {
   const ctx = useContext(DrawerContext);
   if (!ctx) throw new Error('useAppDrawer mora biti unutar AppDrawer-a');
   return ctx;
+}
+
+// Da li je meni otvoren (za iscrtavanje). Koristi se samo tamo gdje je to zaista potrebno.
+export function useAppDrawerOpen(): boolean {
+  return useContext(DrawerOpenContext);
 }
 
 // Animira napredak menija (0 zatvoren, 1 otvoren). Kad animacija završi, javlja JS strani
@@ -105,6 +114,13 @@ export function AppDrawer({ children }: Props) {
   const progress = useSharedValue(0);
   const startProgress = useSharedValue(0);
   const [isOpen, setIsOpen] = useState(false);
+  // Ref za getter (isOpen()): osvježava se nakon svake promjene stanja, ne u renderu.
+  const isOpenRef = useRef(false);
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+  // setIsOpen je stabilan (React), pa se prosljeđuje animaciji direktno.
+  const setOpenState = setIsOpen;
   const pathname = usePathname();
 
   // Pozadina iza glavnog ekrana: ista boja kao sidebar (crna u tamnoj temi).
@@ -112,14 +128,14 @@ export function AppDrawer({ children }: Props) {
   // Glavni ekran: crn kad je meni zatvoren, a tamno siva (kao na slici 16) kad je otvoren.
   const mainOpenBg = scheme === 'dark' ? '#1C1C1E' : colors.bg;
 
-  const open = useCallback(() => settleProgress(progress, setIsOpen, 1), [progress]);
-  const close = useCallback(() => settleProgress(progress, setIsOpen, 0), [progress]);
-  const toggle = useCallback(() => settleProgress(progress, setIsOpen, progress.value > 0.5 ? 0 : 1), [progress]);
+  const open = useCallback(() => settleProgress(progress, setOpenState, 1), [progress, setOpenState]);
+  const close = useCallback(() => settleProgress(progress, setOpenState, 0), [progress, setOpenState]);
+  const toggle = useCallback(() => settleProgress(progress, setOpenState, progress.value > 0.5 ? 0 : 1), [progress, setOpenState]);
 
   // Promjena rute zatvara meni (npr. odabir chata ili nova stavka).
   useEffect(() => {
-    settleProgress(progress, setIsOpen, 0);
-  }, [pathname, progress]);
+    settleProgress(progress, setOpenState, 0);
+  }, [pathname, progress, setOpenState]);
 
   // Android back: ako je meni otvoren, back ga zatvara umjesto da izađe iz ekrana.
   useEffect(() => {
@@ -132,7 +148,7 @@ export function AppDrawer({ children }: Props) {
   }, [isOpen, close]);
 
   // Prevlačenje prstom: udesno otvara, ulijevo zatvara. Vertikalno skrolovanje ima prednost.
-  const pan = useMemo(() => buildPan(progress, startProgress, panelWidth, setIsOpen), [progress, startProgress, panelWidth]);
+  const pan = useMemo(() => buildPan(progress, startProgress, panelWidth, setOpenState), [progress, startProgress, panelWidth, setOpenState]);
 
   // Glavni ekran: pomjera se udesno i dobija zaobljene lijeve uglove srazmjerno napretku.
   const mainStyle = useAnimatedStyle(() => ({
@@ -142,22 +158,24 @@ export function AppDrawer({ children }: Props) {
     borderBottomLeftRadius: progress.value * RADIUS,
   }));
 
-  const api = useMemo(() => ({ isOpen, open, close, toggle }), [isOpen, open, close, toggle]);
+  const api = useMemo<DrawerApi>(() => ({ open, close, toggle, isOpen: () => isOpenRef.current }), [open, close, toggle]);
 
   return (
     <DrawerContext.Provider value={api}>
-      <View style={[styles.root, { backgroundColor: rootBg }]}>
-        <View style={[styles.panel, { width: panelWidth, backgroundColor: colors.bg }]}>
-          <DrawerContent />
+      <DrawerOpenContext.Provider value={isOpen}>
+        <View style={[styles.root, { backgroundColor: rootBg }]}>
+          <View style={[styles.panel, { width: panelWidth, backgroundColor: colors.bg }]}>
+            <DrawerContent />
+          </View>
+          <GestureDetector gesture={pan}>
+            <Animated.View style={[styles.main, mainStyle]}>
+              {children}
+              {/* Dodirni sloj preko glavnog ekrana samo dok je meni otvoren: dodir zatvara meni. */}
+              {isOpen ? <Pressable style={StyleSheet.absoluteFill} onPress={close} /> : null}
+            </Animated.View>
+          </GestureDetector>
         </View>
-        <GestureDetector gesture={pan}>
-          <Animated.View style={[styles.main, mainStyle]}>
-            {children}
-            {/* Dodirni sloj preko glavnog ekrana samo dok je meni otvoren: dodir zatvara meni. */}
-            {isOpen ? <Pressable style={StyleSheet.absoluteFill} onPress={close} /> : null}
-          </Animated.View>
-        </GestureDetector>
-      </View>
+      </DrawerOpenContext.Provider>
     </DrawerContext.Provider>
   );
 }

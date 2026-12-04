@@ -8,25 +8,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from '@/db';
-import {
-  deleteConversation,
-  getConversationUuid,
-  renameConversation,
-  setPinned,
-  type ListedConversation,
-} from '@/db/conversations';
+import { type ListedConversation } from '@/db/conversations';
 import { groupConversations, type SectionKey } from '@/chat/grouping';
 import { Layout, Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n, type TKey } from '@/i18n';
-import { useCallWithToast, useDialog, useToast } from '@/components/overlays';
-import { useAppDrawer } from '@/components/app-drawer';
+import { useToast } from '@/components/overlays';
+import { useAppDrawer, useAppDrawerOpen } from '@/components/app-drawer';
 import { useTheme } from '@/theme/theme';
 import { useProfile } from '@/profile/use-profile';
-import { syncConversationDelete, syncConversationUpdate } from '@/chat/sync';
 import { useConversations } from '@/chat/use-conversations';
-import { notifyConversationsChanged } from '@/chat/conversationsStore';
+import { useChatActions } from '@/chat/use-chat-actions';
 import { profileInitials } from '@/profile/initials';
-import { imagesOfConversation, purgeImagesNow } from '@/attachments/image-cleanup';
 
 
 const brandMark = require('@/assets/images/logo.png');
@@ -48,6 +40,7 @@ export function DrawerContent() {
   const router = useRouter();
   const pathname = usePathname();
   const drawer = useAppDrawer();
+  const drawerOpen = useAppDrawerOpen();
   // Odabir stavke zatvara meni, i kad je već otvorena ista ruta (npr. Nova chat na /new).
   const go = (href: Href) => {
     drawer.close();
@@ -55,8 +48,8 @@ export function DrawerContent() {
   };
   const { top, bottom } = useSafeAreaInsets();
   const toast = useToast();
-  const dialog = useDialog();
-  const callSafe = useCallWithToast();
+  // Preimenuj, prikvači i obriši: isto za bočni meni i za ekran projekta.
+  const { onRename, onTogglePin, onDelete } = useChatActions();
   const { colors, scheme } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -80,7 +73,6 @@ export function DrawerContent() {
   }, [searchOpen]);
   // Lista se osvježava odmah pri svakoj promjeni razgovora (vidi conversationsStore).
   const items = useConversations(db, query);
-  const reload = useCallback(() => notifyConversationsChanged(), []);
 
   const sections = useMemo(
     () =>
@@ -92,72 +84,16 @@ export function DrawerContent() {
     [items, t]
   );
 
-  const onRename = async (item: ListedConversation) => {
-    const name = await dialog.prompt({
-      title: t('renameTitle'),
-      message: t('renamePrompt'),
-      initialValue: item.title,
-      confirmText: t('save'),
-      cancelText: t('cancel'),
-    });
-    if (!name) return;
-    // callSafe vraća rezultat funkcije; funkcija mora vratiti true da bi uspjeh bio vidljiv (inače se uspjeh ne javlja).
-    const ok = await callSafe(async () => {
-      await renameConversation(db, item.id, name);
-      return true;
-    }, t('errorGeneric'));
-    if (ok === true) {
-      // Lista se osvježava odmah, pa tek onda ide sinhronizacija (ne čeka mrežu).
-      reload();
-      await syncConversationUpdate(db, item.id, { title: name }, () => toast.show(t('syncLater'))).catch(() => undefined);
-    }
-  };
-
-  const onTogglePin = async (item: ListedConversation) => {
-    const ok = await callSafe(async () => {
-      await setPinned(db, item.id, !item.pinned);
-      return true;
-    }, t('errorGeneric'));
-    if (ok === true) {
-      reload();
-      await syncConversationUpdate(db, item.id, { pinned: !item.pinned }, () => toast.show(t('syncLater'))).catch(() => undefined);
-    }
-  };
-
-  const onDelete = async (item: ListedConversation) => {
-    const confirmed = await dialog.confirm({
-      title: t('deleteTitle'),
-      message: t('deleteMessage'),
-      confirmText: t('delete'),
-      cancelText: t('cancel'),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    // UUID se uzima prije lokalnog brisanja, da se isti razgovor obriše i na serveru.
-    const uuid = await getConversationUuid(db, item.id).catch(() => null);
-    const ok = await callSafe(async () => {
-      await purgeImagesNow(db, await imagesOfConversation(db, item.id));
-      await deleteConversation(db, item.id);
-      return true;
-    }, t('errorGeneric'));
-    if (ok !== true) return;
-    // Lokalno brisanje je gotovo: lista se odmah osvježava, a ako je obrisani chat otvoren, ulazi se u novi.
-    reload();
-    toast.show(t('chatDeleted'));
-    if (pathname === `/chat/${item.id}`) router.replace('/new');
-    await syncConversationDelete(db, uuid, () => toast.show(t('syncLater'))).catch(() => undefined);
-  };
-
   // Izbornik uz chat (tri tačkice ili dugi pritisak), kao na slici 18: kartica uz red, bez naslova.
   const { height: winHeight, width: winWidth } = useWindowDimensions();
   const [menu, setMenu] = useState<{ item: ListedConversation; top: number } | null>(null);
   const panelWidth = winWidth * Layout.drawerWidthRatio;
   const menuWidth = Math.min(panelWidth - 24, 280);
   // Kad se meni zatvori (npr. dodir na glavni ekran), zatvara se i izbornik.
-  const [wasOpen, setWasOpen] = useState(drawer.isOpen);
-  if (wasOpen !== drawer.isOpen) {
-    setWasOpen(drawer.isOpen);
-    if (!drawer.isOpen) setMenu(null);
+  const [wasOpen, setWasOpen] = useState(drawerOpen);
+  if (wasOpen !== drawerOpen) {
+    setWasOpen(drawerOpen);
+    if (!drawerOpen) setMenu(null);
   }
 
   const openActions = (item: ListedConversation, pageY: number) => {
@@ -183,7 +119,7 @@ export function DrawerContent() {
   const nav: { key: TKey; icon: IconName; onPress: () => void }[] = [
     { key: 'newChat', icon: 'create-outline', onPress: () => go('/new') },
     { key: 'navHub', icon: 'grid-outline', onPress: () => go('/hub') },
-    { key: 'navProjects', icon: 'folder-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navProjects', icon: 'folder-outline', onPress: () => go('/projects') },
     { key: 'navLibrary', icon: 'library-outline', onPress: () => toast.show(t('comingSoonText')) },
     { key: 'navImages', icon: 'image-outline', onPress: () => toast.show(t('comingSoonText')) },
     { key: 'navMore', icon: 'ellipsis-horizontal', onPress: () => toast.show(t('comingSoonText')) },

@@ -59,6 +59,7 @@ import { notifyConversationsChanged } from './conversationsStore';
 import { autoTitleFrom } from './auto-title';
 import { enqueueSync } from '@/db/sync-pending';
 import { markMessagesSynced } from '@/db/conversations';
+import { getConversationProjectId, getProject, setConversationProject } from '@/db/projects';
 import { loadAccount } from '@/storage/account';
 import { syncBeforeStream } from '@/sync/engine';
 import { attachErrorText } from './attachments-state';
@@ -72,13 +73,15 @@ export type ChatPhase = 'idle' | 'thinking' | 'streaming';
 
 interface Options {
   chatId: number | null;
+  // Projekat za novi razgovor (iz /new?project=ID). Za postojeći razgovor čita se iz baze.
+  projectId?: number | null;
   onChatCreated: (id: number) => void;
   onNotice: (message: string, kind: 'info' | 'error') => void;
   // Potvrda za alat koji to traži (odgovara korisnik).
   onConfirmRequest?: (name: string, args: unknown) => Promise<boolean>;
 }
 
-export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: Options) {
+export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onConfirmRequest }: Options) {
   const db = useSQLiteContext();
   const { t } = useI18n();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -98,6 +101,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const [thinkText, setThinkText] = useState('');
   // Statusna linija (kategorija posla, bez naziva alata). Briše se prvim tekstualnim tokenom.
   const [status, setStatus] = useState<StatusState | null>(null);
+  // Razgovor čiji su poruke učitane iz baze. Dok nije učitan, ekran pokazuje učitavanje (ne prazan chat).
+  const [loadedFor, setLoadedFor] = useState<number | null>(null);
 
   // Id aktivnog posla na serveru i vjerodajnice za zaustavljanje.
   const jobIdRef = useRef<string | null>(null);
@@ -110,6 +115,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   const chatIdRef = useRef<number | null>(chatId);
   const modelRef = useRef<string>(model);
   const systemRef = useRef<string>('');
+  // Projekat razgovora (null: bez projekta). Upute projekta se čitaju pri svakom zahtjevu, pa izmjena važi odmah.
+  const projectRef = useRef<number | null>(projectId);
   const messagesRef = useRef<Message[]>(messages);
   const phaseRef = useRef<ChatPhase>('idle');
   const abortRef = useRef<AbortController | null>(null);
@@ -230,15 +237,23 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
     }
   }, []);
 
+  // Sistemski prompt za zahtjev: upute projekta (ako ih ima), pa prompt razgovora.
+  const currentSystem = useCallback(async (): Promise<string> => {
+    const pid = projectRef.current;
+    const instructions = pid === null ? '' : ((await getProject(db, pid).catch(() => null))?.instructions ?? '');
+    return [instructions.trim(), systemRef.current.trim()].filter((part) => part !== '').join('\n\n');
+  }, [db]);
+
   // Učitavanje razgovora i poruka pri promjeni razgovora.
   useEffect(() => {
     chatIdRef.current = chatId;
     // Novi razgovor (chatId === null) počinje prazan; ruta "new" je zasebna komponenta.
     if (chatId === null) return;
     let cancelled = false;
-    Promise.all([getConversation(db, chatId), getMessages(db, chatId)])
-      .then(async ([conv, rows]) => {
+    Promise.all([getConversation(db, chatId), getMessages(db, chatId), getConversationProjectId(db, chatId)])
+      .then(async ([conv, rows, projectOf]) => {
         if (cancelled) return;
+        projectRef.current = projectOf;
         // Stari razgovori bez modela koriste model iz postavki.
         const convModel = conv?.model || getModel();
         modelRef.current = convModel;
@@ -285,6 +300,9 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       })
       .catch(() => {
         if (!cancelled) onNotice(t('errorGeneric'), 'error');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedFor(chatId);
       });
     return () => {
       cancelled = true;
@@ -533,6 +551,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
             await syncConversationUpdate(db, id, { title: auto }, syncLater).catch(() => undefined);
           }
           if (systemRef.current) await setSystemPrompt(db, id, systemRef.current);
+          if (projectRef.current !== null) await setConversationProject(db, id, projectRef.current).catch(() => undefined);
           await setToolsEnabled(db, id, toolsRef.current).catch(() => undefined);
           await setToolsOff(db, id, toolsOffRef.current).catch(() => undefined);
           await setConversationWebMode(db, id, webRef.current).catch(() => undefined);
@@ -560,7 +579,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       };
       const next = [...messagesRef.current, userMessage];
       setMessages(next);
-      const req = buildRequestInfo(systemRef.current, next as PlainMessage[]);
+      const req = buildRequestInfo(await currentSystem(), next as PlainMessage[]);
       await runStream(
         id,
         req.messages,
@@ -570,7 +589,7 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         { attachments: sentAttachments }
       );
     },
-    [db, onNotice, runStream, t, syncLater]
+    [db, onNotice, runStream, t, syncLater, currentSystem]
   );
 
   // Regeneracija: briše zadnji odgovor i traži novi na istu korisničku poruku.
@@ -598,13 +617,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
       await enqueueSync(db, convUuid0, 'edit_message', { messageUuid: userUuid0, content: lastUser?.content ?? '', truncate_after: true, updated_at: Date.now() }).catch(() => undefined);
       if (!(await syncBeforeStream(db, convUuid0, syncLater).catch(() => false))) return;
     }
-    const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
+    const req = buildRequestInfo(await currentSystem(), kept as PlainMessage[]);
     const convUuid = await getConversationUuid(db, id);
     const userUuid = await getLastUserMessageUuid(db, id);
     // Regeneracija šalje priloge iste korisničke poruke (oni su uz poruku, ne u traci).
     const lastUserAttachments = [...kept].reverse().find((m) => m.role === 'user')?.attachments ?? [];
     await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, { ...opts, attachments: lastUserAttachments });
-  }, [db, onNotice, runStream, t, syncLater]);
+  }, [db, onNotice, runStream, t, syncLater, currentSystem]);
 
   // Uređivanje: korisnička poruka se mijenja, sve poslije nje se briše, i odgovor se traži ponovo.
   const edit = useCallback(
@@ -630,13 +649,13 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
         await enqueueSync(db, convUuid1, 'edit_message', { messageUuid: userUuid1, content: text, truncate_after: true, updated_at: Date.now() }).catch(() => undefined);
         if (!(await syncBeforeStream(db, convUuid1, syncLater).catch(() => false))) return;
       }
-      const req = buildRequestInfo(systemRef.current, kept as PlainMessage[]);
+      const req = buildRequestInfo(await currentSystem(), kept as PlainMessage[]);
       const convUuid = await getConversationUuid(db, id);
       const userUuid = await getMessageUuid(db, messageId);
       const lastUserAttachments = [...kept].reverse().find((m) => m.role === 'user')?.attachments ?? [];
       await runStream(id, req.messages, false, req.dropped, { conversationId: convUuid, userMessageId: userUuid }, { attachments: lastUserAttachments });
     },
-    [db, onNotice, runStream, t, syncLater]
+    [db, onNotice, runStream, t, syncLater, currentSystem]
   );
 
   // Model po razgovoru. Za novi razgovor važi kad se kreira.
@@ -879,6 +898,8 @@ export function useChat({ chatId, onChatCreated, onNotice, onConfirmRequest }: O
   );
 
   return {
+    // Novi razgovor je spreman odmah; postojeći kad su mu poruke učitane.
+    ready: chatId === null || loadedFor === chatId,
     title,
     rename,
     thinking,
