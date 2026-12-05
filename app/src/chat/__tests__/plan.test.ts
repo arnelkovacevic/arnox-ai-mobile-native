@@ -54,8 +54,8 @@ describe('lista modela', () => {
     expect(out).toEqual({
       ok: true,
       models: [
-        { name: 'a:1b', supportsTools: true, supportsVision: false, supportsThinking: true },
-        { name: 'b:2b', supportsTools: false, supportsVision: false, supportsThinking: false },
+        { name: 'a:1b', supportsTools: true, supportsVision: false, supportsThinking: true, supportsAudio: false },
+        { name: 'b:2b', supportsTools: false, supportsVision: false, supportsThinking: false, supportsAudio: false },
       ],
     });
   });

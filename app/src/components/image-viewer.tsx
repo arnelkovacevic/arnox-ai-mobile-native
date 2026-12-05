@@ -1,5 +1,6 @@
-// Pregled slike na cijelom ekranu (kao na screenshotu 36): X, preuzimanje u galeriju, rotacija, ridimenzioniranje
-// i ponovno slanje izmijenjene slike. Ne koristi RN Modal (zaključava ekran), nego overlay na nivou ekrana.
+// Pregled slike na cijelom ekranu (kao na screenshotu 36): X, tri tačkice (opcije, donji prozor sa "Dodaj u favorite"),
+// preuzimanje u galeriju, rotacija, ridimenzioniranje i ponovno slanje izmijenjene slike.
+// Ne koristi RN Modal (zaključava ekran), nego overlay na nivou ekrana.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { ActivityIndicator, Image, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -13,6 +14,9 @@ import { useToast } from '@/components/overlays';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { ensureLocalImage } from '@/attachments/image-files';
+import { useSQLiteContext } from '@/db';
+import { getAttachmentInfo, setAttachmentFavorite } from '@/db/favorites';
+import { ActionMenu } from '@/components/action-menu';
 import { IMAGE_COMPRESS } from '@/attachments/prepare-image';
 
 // Koraci ridimenzioniranja (širina u px), redom.
@@ -51,7 +55,11 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
   const toast = useToast();
   const { top, bottom } = useSafeAreaInsets();
   const screen = useWindowDimensions();
+  const db = useSQLiteContext();
   const [uri, setUri] = useState<string | null>(null);
+  const [favorite, setFavorite] = useState(false);
+  const [fileName, setFileName] = useState('');
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [edited, setEdited] = useState(false);
   const [resizeIndex, setResizeIndex] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -62,6 +70,32 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
   // Trenutni potez: tačke u stanju (handler na otpuštanju čita posljednje stanje iz renderovanja).
   const [livePts, setLivePts] = useState<{ x: number; y: number }[]>([]);
   const boxRef = useRef<ComponentRef<typeof View>>(null);
+
+  // Naziv i stanje omiljenog priloga iz lokalne baze.
+  useEffect(() => {
+    let alive = true;
+    getAttachmentInfo(db, serverId)
+      .then((info) => {
+        if (!alive || !info) return;
+        setFavorite(info.favorite);
+        setFileName(info.name);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [db, serverId]);
+
+  // Dodavanje ili uklanjanje iz favorita; stanje se čuva lokalno.
+  const toggleFavorite = async () => {
+    const next = !favorite;
+    setFavorite(next);
+    setOptionsOpen(false);
+    await setAttachmentFavorite(db, serverId, next).catch(() => {
+      setFavorite(!next);
+      toast.show(t('errorGeneric'));
+    });
+  };
 
   // Učitavanje slike (lokalna kopija ili preuzimanje) pri otvaranju.
   useEffect(() => {
@@ -204,10 +238,16 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
         <Pressable onPress={onClose} style={styles.round} accessibilityLabel={t('imgClose')} accessibilityRole="button">
           <Ionicons name="close" size={22} color="#FFFFFF" />
         </Pressable>
-        <Pressable onPress={() => void download()} style={styles.round} accessibilityLabel={t('imgDownload')} accessibilityRole="button">
-          <Ionicons name="download-outline" size={22} color="#FFFFFF" />
-        </Pressable>
+        <View style={styles.topRight}>
+          <Pressable onPress={() => setOptionsOpen(true)} style={styles.round} accessibilityLabel={t('imgMore')} accessibilityRole="button">
+            <Ionicons name="ellipsis-horizontal" size={22} color="#FFFFFF" />
+          </Pressable>
+          <Pressable onPress={() => void download()} style={styles.round} accessibilityLabel={t('imgDownload')} accessibilityRole="button">
+            <Ionicons name="download-outline" size={22} color="#FFFFFF" />
+          </Pressable>
+        </View>
       </View>
+
 
       <View style={styles.stage}>
         <View ref={boxRef} collapsable={false} style={{ width: box.w, height: box.h }}>
@@ -244,6 +284,22 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
           <Tool icon="arrow-up-circle-outline" label={t('imgResend')} onPress={() => void resend()} disabled={busy || !uri || !edited} />
         </View>
       )}
+      {optionsOpen ? (
+        <ActionMenu
+          header={fileName}
+          top={top + 60}
+          side="right"
+          onClose={() => setOptionsOpen(false)}
+          items={[
+            {
+              key: 'favorite',
+              label: favorite ? t('imgFavRemove') : t('imgFavAdd'),
+              icon: favorite ? 'bookmark' : 'bookmark-outline',
+              onPress: () => void toggleFavorite(),
+            },
+          ]}
+        />
+      ) : null}
     </View>
   );
 }
@@ -269,6 +325,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
+  },
+  topRight: {
+    flexDirection: 'row',
+    gap: 10,
   },
   round: {
     width: 44,

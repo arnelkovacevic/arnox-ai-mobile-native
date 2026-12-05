@@ -1,13 +1,18 @@
-// Server i model: adresa, token (sigurni spremnik), "Testiraj vezu" (jedan GET /health, samo na klik),
-// naziv modela i čuvanje. Aplikacija ne šalje zahtjeve dok se adresa ne upiše ovdje.
+// Server i model: adresa, kod za povezivanje, "Testiraj vezu" (jedan GET /health, samo na klik).
+// Model se bira iz istog izbora kao u chatu (sa ikonama) i čuva se odmah. Aplikacija ne šalje zahtjeve
+// dok se adresa ne upiše ovdje.
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { Radius, Type } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { useToast } from '@/components/overlays';
 import { InputRow, Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
+import { ModelSheet } from '@/components/model-sheet';
+import { ModelIcon } from '@/components/model-icons';
+import { modelIconFor } from '@/chat/model-icon';
 import { useTheme } from '@/theme/theme';
 import { clearServerUrl, getModel, getServerUrl, setModel, setServerUrl } from '@/storage/settings';
 import { checkHealth } from '@/api/health';
@@ -32,8 +37,18 @@ export default function ServerSettings() {
     const decoded = decodePairingCode(value);
     if (decoded.ok) setServerUrlInput(decoded.url);
   };
-  const [model, setModelInput] = useState(getModel());
+  // Zadani model: bira se u izboru modela (kao u chatu) i čuva se odmah, bez dugmeta za čuvanje.
+  const [model, setModelState] = useState(getModel());
+  const [modelOpen, setModelOpen] = useState(false);
   const [testing, setTesting] = useState(false);
+  // Rezultat provjere veze: siva (nije provjereno), zelena (uspješno), crvena (nije uspjelo). Ne čuva se.
+  const [testResult, setTestResult] = useState<'idle' | 'ok' | 'fail'>('idle');
+  const wifiColor = testResult === 'ok' ? colors.success : testResult === 'fail' ? colors.danger : colors.textSecondary;
+  const onPickModel = (name: string) => {
+    setModel(name);
+    setModelState(getModel());
+    setModelOpen(false);
+  };
 
   // Promjena adrese se sprema samo nakon uspješne provjere (/ping). Ista adresa se ne provjerava ponovo.
   const save = async () => {
@@ -49,7 +64,6 @@ export default function ServerSettings() {
     } else {
       clearServerUrl();
     }
-    setModel(model);
     toast.show(t('settingsSaved'));
   };
 
@@ -64,27 +78,8 @@ export default function ServerSettings() {
     setTesting(true);
     const result = await checkHealth(url);
     setTesting(false);
-    switch (result.kind) {
-      case 'ok':
-        if (result.ollamaReachable) toast.show(t('testOk'));
-        else toast.show(t('testOllamaDown'), 'error');
-        return;
-      case 'unauthorized':
-        toast.show(t('testUnauthorized'), 'error');
-        return;
-      case 'unreachable':
-        toast.show(t('testUnreachable'), 'error');
-        return;
-      case 'timeout':
-        toast.show(t('testTimeout'), 'error');
-        return;
-      case 'unexpected':
-        toast.show(t('testUnexpected', { status: result.status }), 'error');
-        return;
-      case 'bad-url':
-        toast.show(t('settingsInvalidUrl'), 'error');
-        return;
-    }
+    // Uspjeh je samo kad server i Ollama odgovaraju; inače je crveno.
+    setTestResult(result.kind === 'ok' && result.ollamaReachable ? 'ok' : 'fail');
   };
 
   return (
@@ -109,14 +104,41 @@ export default function ServerSettings() {
             label={testing ? t('testBusy') : t('testConnection')}
             onPress={testConnection}
             disabled={testing}
+            iconNode={<Ionicons name="wifi" size={22} color={wifiColor} />}
             right={testing ? <ActivityIndicator color={colors.accent} /> : undefined}
             last
           />
         </Section>
 
         <Section title={t('sectionModel')} footer={t('modelHint')}>
-          <InputRow label={t('settingsModel')} value={model} onChangeText={setModelInput} last />
+          <Row
+            label={model}
+            subtitle={t('defaultModelLabel')}
+            iconNode={
+              modelIconFor(model) ? (
+                <ModelIcon kind={modelIconFor(model) as 'gemma' | 'qwen'} size={22} />
+              ) : (
+                <Ionicons name="cube-outline" size={22} color={colors.icon} />
+              )
+            }
+            onPress={() => setModelOpen(true)}
+            last
+          />
         </Section>
+
+        <Section title={t('sectionSystem')}>
+          <Row label={t('navSystem')} icon="pulse-outline" onPress={() => router.push('/settings/system')} last />
+        </Section>
+
+        <ModelSheet
+          visible={modelOpen}
+          onClose={() => setModelOpen(false)}
+          model={model}
+          supportsThinking={false}
+          thinking={false}
+          onSelectModel={onPickModel}
+          onThinking={() => undefined}
+        />
 
         <View style={local.saveWrap}>
           <Pressable style={local.saveButton} onPress={save}>

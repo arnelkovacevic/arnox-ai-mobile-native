@@ -3,6 +3,7 @@
 import { createConversation, getConversation, setPinned } from '@/db/conversations';
 import { migrateDb } from '@/db/migrations';
 import {
+  searchProjectConversations,
   cleanProjectName,
   createProject,
   deleteProject,
@@ -79,6 +80,23 @@ describe('projekti', () => {
     expect(await getConversation(db, c)).not.toBeNull();
     const msgs = await db.getAllAsync<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?', c);
     expect(msgs[0].n).toBe(1);
+  });
+});
+
+describe('pretraga razgovora u projektu', () => {
+  it('traži po naslovu i sadržaju poruka samo unutar projekta', async () => {
+    const db = await openTestDb();
+    await migrateDb(db);
+    const p = await createProject(db, 'u1', 'P', '');
+    const a = await createConversation(db, 'Plan putovanja', 'm', null, 'u1');
+    const b = await createConversation(db, 'Ručak', 'm', null, 'u1');
+    const c = await createConversation(db, 'Plan izvan projekta', 'm', null, 'u1');
+    await setConversationProject(db, a, p);
+    await setConversationProject(db, b, p);
+    await db.runAsync("INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'user', 'kupiti jabuke', 1)", b);
+    expect((await searchProjectConversations(db, 'u1', p, 'plan')).map((x) => x.id)).toEqual([a]);
+    expect((await searchProjectConversations(db, 'u1', p, 'jabuke')).map((x) => x.id)).toEqual([b]);
+    expect((await searchProjectConversations(db, 'u1', p, 'plan')).map((x) => x.id)).not.toContain(c);
   });
 });
 

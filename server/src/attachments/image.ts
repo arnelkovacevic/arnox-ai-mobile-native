@@ -30,10 +30,23 @@ export function decodeBase64Strict(s: string): Buffer | null {
 }
 
 export type ImageParseResult =
-  | { ok: true; mime: ImageMime; data: Buffer }
+  | { ok: true; mime: ImageMime; data: Buffer; name: string }
   | { ok: false; status: number; code: ImageErrorCode };
 
 // Provjera tijela zahtjeva { data: base64, mime }. Ništa se ne čuva dok sve nije u redu.
+// Ime slike iz aplikacije (npr. Photo-2026-12-04_13-03-21.jpg). Dozvoljena su slova, brojevi, tačka, crtica i donja crta;
+// sve ostalo se briše, a predugačko se skraćuje. Prazno ili neispravno ime ide na zadano.
+export function cleanImageName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  // Vodeće tačke se brišu (ime ne smije biti skriveni fajl ili putanja).
+  const clean = raw.replace(/[^A-Za-z0-9._-]/g, '').replace(/^\.+/, '');
+  const ext = /\.(jpe?g|png)$/i.exec(clean)?.[0];
+  if (!ext) return fallback;
+  // Skraćuje se osnovni dio, a ekstenzija ostaje.
+  const base = clean.slice(0, clean.length - ext.length).slice(0, 120 - ext.length);
+  return base.length > 0 ? base + ext : fallback;
+}
+
 export function parseImageUpload(body: unknown): ImageParseResult {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { ok: false, status: 400, code: 'invalid_request' };
   const b = body as Record<string, unknown>;
@@ -44,5 +57,6 @@ export function parseImageUpload(body: unknown): ImageParseResult {
   if (data.length > IMAGE_MAX_BYTES) return { ok: false, status: 413, code: 'too_large' };
   const real = detectImageMime(data);
   if (real === null || real !== b.mime) return { ok: false, status: 415, code: 'image_mismatch' };
-  return { ok: true, mime: real, data };
+  const name = cleanImageName(b.name, real === 'image/png' ? 'slika.png' : 'slika.jpg');
+  return { ok: true, mime: real, data, name };
 }

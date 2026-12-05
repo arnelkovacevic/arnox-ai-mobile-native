@@ -15,6 +15,33 @@ import { ModelIcon } from '@/components/model-icons';
 import { modelIconFor } from '@/chat/model-icon';
 import { capabilityLines } from '@/chat/model-capabilities';
 import { useTheme } from '@/theme/theme';
+import type { ComponentProps } from 'react';
+
+type IconName = ComponentProps<typeof Ionicons>['name'];
+
+// Ikona uz svaku sposobnost u modalu: alati (čekić), slike (galerija), zvuk, razmišljanje (sijalica), chat.
+const CAPABILITY_ICON: Record<string, IconName> = {
+  canChat: 'chatbubble-outline',
+  cannotChat: 'chatbubble-outline',
+  canTools: 'hammer-outline',
+  cannotTools: 'hammer-outline',
+  canVision: 'image-outline',
+  cannotVision: 'image-outline',
+  canAudio: 'volume-high-outline',
+  cannotAudio: 'volume-high-outline',
+  canThinking: 'bulb-outline',
+  cannotThinking: 'bulb-outline',
+};
+
+// Ikona sposobnosti: ako se ne može, prigušena je i prekrižena.
+function CapabilityNode({ name, supported, active, dim, strike }: { name: IconName; supported: boolean; active: string; dim: string; strike: string }) {
+  return (
+    <View style={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+      <Ionicons name={name} size={20} color={supported ? active : dim} />
+      {supported ? null : <View style={{ position: 'absolute', width: 24, height: 1.5, backgroundColor: strike, transform: [{ rotate: '-45deg' }] }} />}
+    </View>
+  );
+}
 
 export default function HubScreen() {
   const router = useRouter();
@@ -97,9 +124,6 @@ export default function HubScreen() {
         ) : (
           <Section>
             {models.map((m, index) => {
-              const caps = [m.supportsTools ? t('capTools') : null, m.supportsVision ? t('capVision') : null]
-                .filter(Boolean)
-                .join(' · ');
               const kind = modelIconFor(m.name);
               return (
                 <Row
@@ -107,7 +131,6 @@ export default function HubScreen() {
                   label={m.name}
                   icon="cube-outline"
                   iconNode={kind ? <ModelIcon kind={kind} size={22} /> : undefined}
-                  value={caps || '—'}
                   onPress={() => openDetail(m.name)}
                   last={index === models.length - 1}
                 />
@@ -152,7 +175,14 @@ export default function HubScreen() {
               {lines.can.length === 0 ? (
                 <Row label="—" last />
               ) : (
-                lines.can.map((key: TKey, i) => <Row key={key} label={t(key)} last={i === lines.can.length - 1} />)
+                lines.can.map((key: TKey, i) => (
+                  <Row
+                    key={key}
+                    label={t(key)}
+                    iconNode={<CapabilityNode name={CAPABILITY_ICON[key] ?? 'ellipse-outline'} supported active={colors.text} dim={colors.textSecondary} strike={colors.textSecondary} />}
+                    last={i === lines.can.length - 1}
+                  />
+                ))
               )}
             </Section>
             <Text style={{ color: colors.textSecondary, marginHorizontal: 22, marginTop: 16, marginBottom: 6, fontSize: 13 }}>
@@ -162,7 +192,14 @@ export default function HubScreen() {
               {lines.cannot.length === 0 ? (
                 <Row label="—" last />
               ) : (
-                lines.cannot.map((key: TKey, i) => <Row key={key} label={t(key)} last={i === lines.cannot.length - 1} />)
+                lines.cannot.map((key: TKey, i) => (
+                  <Row
+                    key={key}
+                    label={t(key)}
+                    iconNode={<CapabilityNode name={CAPABILITY_ICON[key] ?? 'ellipse-outline'} supported={false} active={colors.text} dim={colors.textSecondary} strike={colors.textSecondary} />}
+                    last={i === lines.cannot.length - 1}
+                  />
+                ))
               )}
             </Section>
           </View>

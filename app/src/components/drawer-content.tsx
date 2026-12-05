@@ -1,10 +1,11 @@
 // Sidebar u stilu screenshota: brend i pretraga, navigacija (Nuova chat, Hub modela, Progetti,
 // Libreria, Immagini, Addestra, Altro), lista razgovora po datumu i dugme za postavke dole.
 // Stavke koje još nisu aktivne otvaraju poruku "Uskoro" (frontend je pripremljen).
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ComponentRef } from 'react';
+import { useCallback, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
 import { Image, Keyboard, Pressable, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { PinIcon } from '@/components/pin-icon';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from '@/db';
@@ -43,6 +44,8 @@ export function DrawerContent() {
   const drawerOpen = useAppDrawerOpen();
   // Odabir stavke zatvara meni, i kad je već otvorena ista ruta (npr. Nova chat na /new).
   const go = (href: Href) => {
+    // Tastatura se zatvara prije navigacije, da ne ostane otvorena iz prethodnog chata.
+    Keyboard.dismiss();
     drawer.close();
     router.push(href);
   };
@@ -93,8 +96,15 @@ export function DrawerContent() {
   const [wasOpen, setWasOpen] = useState(drawerOpen);
   if (wasOpen !== drawerOpen) {
     setWasOpen(drawerOpen);
-    if (!drawerOpen) setMenu(null);
+    // Zatvaranje menija poništava i izbornik i pretragu (sljedeće otvaranje počinje čisto).
+    if (!drawerOpen) {
+      setMenu(null);
+      setSearchOpen(false);
+      setQuery('');
+    }
   }
+  // Dodir na chat ne smije da očisti pretragu prije otvaranja (lista bi se promijenila ispod prsta).
+  const chatTouched = useRef(false);
 
   const openActions = (item: ListedConversation, pageY: number) => {
     const y = Math.max(top + 8, Math.min(pageY - 12, winHeight - bottom - MENU_HEIGHT - 12));
@@ -106,9 +116,9 @@ export function DrawerContent() {
     setMenu(null);
     void action(item);
   };
-  const menuItems: { key: string; label: string; icon: IconName; danger?: boolean; onPress?: () => void }[] = menu
+  const menuItems: { key: string; label: string; icon?: IconName; iconNode?: ReactNode; danger?: boolean; onPress?: () => void }[] = menu
     ? [
-        { key: 'pin', label: menu.item.pinned ? t('unpin') : t('pin'), icon: menu.item.pinned ? 'pin' : 'pin-outline', onPress: () => runMenu(onTogglePin) },
+        { key: 'pin', label: menu.item.pinned ? t('unpin') : t('pin'), iconNode: <PinIcon size={22} color={colors.text} filled={menu.item.pinned} />, onPress: () => runMenu(onTogglePin) },
         { key: 'rename', label: t('rename'), icon: 'pencil-outline', onPress: () => runMenu(onRename) },
         { key: 'delete', label: t('delete'), icon: 'trash-outline', danger: true, onPress: () => runMenu(onDelete) },
         { key: 'cancel', label: t('cancel'), icon: 'close-outline' },
@@ -120,7 +130,7 @@ export function DrawerContent() {
     { key: 'newChat', icon: 'create-outline', onPress: () => go('/new') },
     { key: 'navHub', icon: 'grid-outline', onPress: () => go('/hub') },
     { key: 'navProjects', icon: 'folder-outline', onPress: () => go('/projects') },
-    { key: 'navLibrary', icon: 'library-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navLibrary', icon: 'library-outline', onPress: () => go('/library') },
     { key: 'navImages', icon: 'image-outline', onPress: () => toast.show(t('comingSoonText')) },
     { key: 'navMore', icon: 'ellipsis-horizontal', onPress: () => toast.show(t('comingSoonText')) },
   ];
@@ -184,7 +194,14 @@ export function DrawerContent() {
       <View style={styles.divider} />
 
       <SectionList
-        onTouchStart={closeSearch}
+        // Dodir na chat (dijete) se obrađuje prije ove provjere; ostali dodiri zatvaraju pretragu.
+        onTouchStart={() => {
+          if (chatTouched.current) {
+            chatTouched.current = false;
+            return;
+          }
+          closeSearch();
+        }}
         sections={sections}
         keyExtractor={(item) => String(item.id)}
         ListHeaderComponent={<Text style={styles.recents}>{t('recentsTitle')}</Text>}
@@ -197,9 +214,12 @@ export function DrawerContent() {
           return (
             <Pressable
               style={[styles.chatRow, active && styles.chatRowActive]}
+              onTouchStart={() => {
+                chatTouched.current = true;
+              }}
               onPress={() => go(`/chat/${item.id}`)}
               onLongPress={(e) => openActions(item, e.nativeEvent.pageY)}>
-              {item.pinned ? <Ionicons name="pin" size={13} color={colors.textSecondary} /> : null}
+              {item.pinned ? <PinIcon size={14} color={colors.textSecondary} filled /> : null}
               <Text numberOfLines={1} style={styles.chatTitle}>
                 {item.title}
               </Text>
@@ -243,7 +263,7 @@ export function DrawerContent() {
                 key={mi.key}
                 style={[styles.menuRow, mi.key === 'cancel' && styles.menuCancel]}
                 onPress={mi.onPress ?? (() => setMenu(null))}>
-                <Ionicons name={mi.icon} size={22} color={mi.danger ? colors.danger : colors.text} />
+                {mi.iconNode ?? <Ionicons name={mi.icon ?? 'ellipse-outline'} size={22} color={mi.danger ? colors.danger : colors.text} />}
                 <Text style={[styles.menuText, mi.danger && { color: colors.danger }]}>{mi.label}</Text>
               </Pressable>
             ))}

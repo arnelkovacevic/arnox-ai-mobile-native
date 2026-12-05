@@ -1,6 +1,6 @@
 // Projekti (lokalno): naziv i upute, te razgovori vezani za projekat. Parametrizovani upiti.
 import type { DbQuery } from '@/db/query-type';
-import type { ListedConversation } from '@/db/conversations';
+import { likePattern, type ListedConversation } from '@/db/conversations';
 
 export interface ProjectRow {
   id: number;
@@ -78,6 +78,25 @@ export async function listProjectConversations(db: DbQuery, owner: string, proje
       ORDER BY c.pinned DESC, c.updated_at DESC, c.id DESC`,
     owner,
     projectId
+  );
+  return rows.map((r) => ({ id: r.id, title: r.title, pinned: r.pinned === 1, updatedAt: r.updated_at }));
+}
+
+// Pretraga razgovora unutar jednog projekta: po naslovu ili sadržaju poruka (kao glavna pretraga).
+export async function searchProjectConversations(db: DbQuery, owner: string, projectId: number, query: string): Promise<ListedConversation[]> {
+  const q = query.trim();
+  const pattern = likePattern(q);
+  const rows = await db.getAllAsync<{ id: number; title: string; pinned: number; updated_at: number }>(
+    `SELECT c.id, c.title, c.pinned, c.updated_at
+       FROM conversations c
+      WHERE c.owner_user_id = ? AND c.project_id = ?
+        AND (c.title LIKE ? ESCAPE '\\'
+         OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\'))
+      ORDER BY c.pinned DESC, c.updated_at DESC, c.id DESC`,
+    owner,
+    projectId,
+    pattern,
+    pattern
   );
   return rows.map((r) => ({ id: r.id, title: r.title, pinned: r.pinned === 1, updatedAt: r.updated_at }));
 }

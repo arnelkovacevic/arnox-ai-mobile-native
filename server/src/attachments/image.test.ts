@@ -45,3 +45,16 @@ test('loš oblik tijela i loš base64 daju kodove iz registra', () => {
   assert.deepEqual(parseImageUpload({ data: 'ab!d', mime: 'image/png' }), { ok: false, status: 400, code: 'bad_data' });
   assert.deepEqual(parseImageUpload({ data: 'x', mime: 'image/gif' }), { ok: false, status: 415, code: 'unsupported_type' });
 });
+
+// Ime slike iz aplikacije: čisti se, a neispravno ide na zadano.
+import { cleanImageName } from './image.js';
+import { test as testName } from 'node:test';
+import assert from 'node:assert/strict';
+
+testName('ime slike: čuva Photo-datum-vrijeme, briše nedozvoljene znakove, neispravno ide na zadano', () => {
+  assert.equal(cleanImageName('Photo-2026-12-04_13-03-21.jpg', 'slika.jpg'), 'Photo-2026-12-04_13-03-21.jpg');
+  assert.equal(cleanImageName('../../etc/a b.png', 'slika.jpg'), 'etcab.png');
+  assert.equal(cleanImageName('bez-ekstenzije', 'slika.jpg'), 'slika.jpg');
+  assert.equal(cleanImageName(42, 'slika.png'), 'slika.png');
+  assert.equal(cleanImageName('x'.repeat(200) + '.jpg', 'slika.jpg').length, 120);
+});

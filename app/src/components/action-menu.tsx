@@ -1,6 +1,6 @@
 // Izbornik kartica uz red ili dugme (isti izgled kao u bočnom meniju): staklena kartica, ikone, opasna radnja crveno.
 // Nije native modal: prekriva ekran providnim slojem, pa dodir van kartice zatvara izbornik.
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -12,20 +12,24 @@ type IconName = ComponentProps<typeof Ionicons>['name'];
 export interface ActionItem {
   key: string;
   label: string;
-  icon: IconName;
+  // Ionicons ime ili gotov čvor (npr. PinIcon).
+  icon?: IconName;
+  iconNode?: ReactNode;
   danger?: boolean;
   onPress: () => void;
 }
 
 interface Props {
   items: ActionItem[];
+  // Naslov iznad stavki (npr. ime fajla), prigušen.
+  header?: string;
   // Gornja ivica kartice i strana na kojoj se kartica poravnava.
   top: number;
   side: 'left' | 'right';
   onClose: () => void;
 }
 
-export function ActionMenu({ items, top, side, onClose }: Props) {
+export function ActionMenu({ items, header, top, side, onClose }: Props) {
   const { colors, scheme } = useTheme();
   const styles = makeStyles(colors);
   const { width, height } = useWindowDimensions();
@@ -35,6 +39,11 @@ export function ActionMenu({ items, top, side, onClose }: Props) {
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       <View style={[styles.card, { top, width: cardWidth }, side === 'left' ? { left: 12 } : { right: 12 }]}>
         <BlurView intensity={60} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        {header ? (
+          <Text style={styles.header} numberOfLines={2}>
+            {header}
+          </Text>
+        ) : null}
         {items.map((item) => (
           <Pressable
             key={item.key}
@@ -43,7 +52,7 @@ export function ActionMenu({ items, top, side, onClose }: Props) {
               onClose();
               item.onPress();
             }}>
-            <Ionicons name={item.icon} size={22} color={item.danger ? colors.danger : colors.text} />
+            {item.iconNode ?? <Ionicons name={item.icon ?? 'ellipse-outline'} size={22} color={item.danger ? colors.danger : colors.text} />}
             <Text style={[styles.text, item.danger && { color: colors.danger }]}>{item.label}</Text>
           </Pressable>
         ))}
@@ -76,6 +85,13 @@ function makeStyles(c: Palette) {
     text: {
       fontSize: 17,
       color: c.text,
+    },
+    header: {
+      fontSize: 15,
+      color: c.textSecondary,
+      paddingHorizontal: 18,
+      paddingTop: 12,
+      paddingBottom: 8,
     },
   });
 }

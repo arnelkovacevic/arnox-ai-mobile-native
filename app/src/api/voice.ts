@@ -36,3 +36,22 @@ export async function transcribeVoice(serverUrl: string, token: string, data: st
     return { ok: false, code: 'unexpected' };
   }
 }
+
+// Stanje glasa na serveru (za Postavke): spremno ili nije, i naziv modela. Bez putanja na disku.
+export interface VoiceStatus {
+  available: boolean;
+  engine: string;
+  model: string;
+}
+
+export async function fetchVoiceStatus(serverUrl: string, token: string): Promise<VoiceStatus | null> {
+  try {
+    const res = await fetch(`${serverUrl}/voice/status`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const body = (await res.json()) as Partial<VoiceStatus>;
+    if (typeof body.available !== 'boolean' || typeof body.model !== 'string') return null;
+    return { available: body.available, engine: typeof body.engine === 'string' ? body.engine : '', model: body.model };
+  } catch {
+    return null;
+  }
+}

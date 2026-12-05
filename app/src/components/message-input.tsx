@@ -4,7 +4,7 @@
 // "+" otvara modal za dodavanje (slika 10). Mikrofon snima glas, pa se tekst upisuje u polje (slike 42 do 44).
 // Dok se snima, traka zamjenjuje unos: odustani, talasi, stop i pošalji (slika 43).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View, Text } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, TextInput, View, Text } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +14,8 @@ import { useTheme } from '@/theme/theme';
 import { messageLength } from '@/chat/attachments-state';
 import { modelIconFor } from '@/chat/model-icon';
 import { ModelIcon } from '@/components/model-icons';
-import { useToast } from '@/components/overlays';
+import { useDialog, useToast } from '@/components/overlays';
+import { getFlag } from '@/storage/settings';
 import { useVoiceInput, type VoiceErrorKey } from '@/voice/use-voice-input';
 import { WAVE_BARS } from '@/voice/levels';
 
@@ -48,14 +49,35 @@ export function MessageInput({
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const toast = useToast();
+  const dialog = useDialog();
   const [focused, setFocused] = useState(false);
   const hasText = value.trim().length > 0;
   const expanded = focused || hasText || editing;
   const len = messageLength(value);
 
   // Glas: snimanje i upis teksta. Mikrofon se ne prikazuje u web pregledniku (nema pristupa snimanju ovdje).
-  const micVisible = Platform.OS !== 'web';
-  const onVoiceError = useCallback((key: VoiceErrorKey) => toast.show(t(key)), [toast, t]);
+  // Mikrofon se prikazuje ako je glas dopušten u postavkama (Postavke → Glas) i nije web.
+  const micVisible = Platform.OS !== 'web' && getFlag('voiceAllowed', true);
+  // Bez dozvole za mikrofon: dijalog sa dugmetom za postavke telefona (poruka u traci nestane prebrzo).
+  const onVoiceError = useCallback(
+    (key: VoiceErrorKey) => {
+      if (key !== 'voicePermission') {
+        toast.show(t(key));
+        return;
+      }
+      void dialog
+        .confirm({
+          title: t('voiceMicLabel'),
+          message: t('voiceNeedPermission'),
+          confirmText: t('voiceOpenSettings'),
+          cancelText: t('cancel'),
+        })
+        .then((ok) => {
+          if (ok) void Linking.openSettings();
+        });
+    },
+    [dialog, toast, t]
+  );
   const voice = useVoiceInput(onVoiceError);
   const voiceActive = voice.phase !== 'idle';
   // Tekst iz glasa dodaje se na kraj postojećeg teksta (bez gubitka onoga što je već upisano).

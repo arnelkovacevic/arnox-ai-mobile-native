@@ -308,6 +308,13 @@ ALTER TABLE conversations ADD COLUMN project_id INTEGER REFERENCES projects (id)
 CREATE INDEX idx_conversations_project ON conversations (project_id);
 `,
   },
+  {
+    // Omiljeni prilozi (Libreria, kartica Preferiti). Vezuje se za prilog na serveru (server_id).
+    version: 18,
+    sql: `
+ALTER TABLE attachments ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

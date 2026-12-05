@@ -41,3 +41,21 @@ export async function ensureLocalImage(serverUrl: string, token: string, serverI
 export async function deleteLocalImage(serverId: number): Promise<void> {
   await LegacyFileSystem.deleteAsync(localImagePath(serverId), { idempotent: true });
 }
+
+// Lokalne kopije slika na telefonu: broj fajlova i ukupno bajtova (za ekran Arhiviranje).
+export async function localImagesUsage(): Promise<{ count: number; bytes: number }> {
+  const folder = dir();
+  const info = await LegacyFileSystem.getInfoAsync(folder).catch(() => null);
+  if (!info || !info.exists) return { count: 0, bytes: 0 };
+  const names = await LegacyFileSystem.readDirectoryAsync(folder).catch(() => [] as string[]);
+  let bytes = 0;
+  let count = 0;
+  for (const name of names) {
+    const file = await LegacyFileSystem.getInfoAsync(`${folder}${name}`).catch(() => null);
+    if (file && file.exists && 'size' in file && typeof file.size === 'number') {
+      bytes += file.size;
+      count += 1;
+    }
+  }
+  return { count, bytes };
+}

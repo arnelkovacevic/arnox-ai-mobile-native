@@ -45,6 +45,7 @@ import {
 } from '@/db/conversations';
 import { fetchModels } from '@/api/models';
 import { loadToken } from '@/storage/token';
+import { imageFileName } from '@/attachments/image-name';
 import { getModel, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
 import type { Message, ToolView } from '@/utils/interfaces';
@@ -739,7 +740,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       try {
         const img = await prepareImage(picked.uri, picked.width, picked.height);
         if (base64Bytes(img.data) > IMAGE_MAX_BYTES) throw { code: 'too_large' };
-        const name = `Slika-${new Date().toISOString().slice(0, 10)}.jpg`;
+        const name = imageFileName();
         const up = await uploadImage(serverUrl, token, img, name);
         await saveLocalImage(up.serverId, img.data);
         await addAttachment(db, id, up);
@@ -768,7 +769,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       }
       setAttaching(true);
       try {
-        const name = `Slika-${new Date().toISOString().slice(0, 10)}.jpg`;
+        const name = imageFileName();
         const up = await uploadImage(serverUrl, token, { data, mime: 'image/jpeg' }, name);
         await saveLocalImage(up.serverId, data);
         await addAttachment(db, id, up);

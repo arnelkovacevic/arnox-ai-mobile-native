@@ -1,6 +1,6 @@
 // Lista modela sa servera (GET /models iz M2). Token ide u zaglavlju.
 export type ModelsResult =
-  | { ok: true; models: { name: string; supportsTools: boolean; supportsVision: boolean; supportsThinking: boolean }[] }
+  | { ok: true; models: { name: string; supportsTools: boolean; supportsVision: boolean; supportsThinking: boolean; supportsAudio: boolean }[] }
   | { ok: false; code: 'unauthorized' | 'unreachable' | 'unavailable' | 'unexpected' };
 
 // Detalji jednog modela (GET /models/info?name=...): sažetak iz Ollame, bez template-a i modelfile-a.
@@ -28,6 +28,7 @@ export function parseModels(body: unknown): ModelsResult {
       supportsTools: m.supports_tools === true,
       supportsVision: m.supports_vision === true,
       supportsThinking: (m as { supports_thinking?: unknown }).supports_thinking === true,
+      supportsAudio: (m as { supports_audio?: unknown }).supports_audio === true,
     }));
   return { ok: true, models };
 }

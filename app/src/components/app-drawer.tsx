@@ -3,7 +3,7 @@
 // uglove roditelja, pa glavni ekran ostaje oštar. Ovdje je glavni ekran običan View sa zaobljenim
 // lijevim uglovima i overflow: hidden, pa su uglovi kao na slici 16.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   cancelAnimation,
@@ -87,10 +87,16 @@ function buildPan(
     });
 }
 
+// Meni se otvara: tastatura (npr. u chatu) se zatvara odmah, da ne smeta sidebaru.
+function dismissKeyboard() {
+  Keyboard.dismiss();
+}
+
 function startPan(progress: SharedValue<number>, startProgress: SharedValue<number>) {
   'worklet';
   cancelAnimation(progress);
   startProgress.value = progress.value;
+  runOnJS(dismissKeyboard)();
 }
 
 function dragPan(progress: SharedValue<number>, startProgress: SharedValue<number>, dx: number, panelWidth: number) {
@@ -132,9 +138,15 @@ export function AppDrawer({ children }: Props) {
   // Glavni ekran: crn kad je meni zatvoren, a tamno siva (kao na slici 16) kad je otvoren.
   const mainOpenBg = scheme === 'dark' ? '#1C1C1E' : colors.bg;
 
-  const open = useCallback(() => settleProgress(progress, setOpenState, 1), [progress, setOpenState]);
+  const open = useCallback(() => {
+    dismissKeyboard();
+    settleProgress(progress, setOpenState, 1);
+  }, [progress, setOpenState]);
   const close = useCallback(() => settleProgress(progress, setOpenState, 0), [progress, setOpenState]);
-  const toggle = useCallback(() => settleProgress(progress, setOpenState, progress.value > 0.5 ? 0 : 1), [progress, setOpenState]);
+  const toggle = useCallback(() => {
+    if (progress.value <= 0.5) dismissKeyboard();
+    settleProgress(progress, setOpenState, progress.value > 0.5 ? 0 : 1);
+  }, [progress, setOpenState]);
 
   // Promjena rute zatvara meni (npr. odabir chata ili nova stavka).
   useEffect(() => {

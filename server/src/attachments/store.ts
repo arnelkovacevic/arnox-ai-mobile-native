@@ -182,6 +182,20 @@ export class AttachmentStore {
   }
 
   // Slika kao prilog: jedan zapis u attachments (bez tekstualnih dijelova) i bajtovi u attachment_images. Atomično.
+  // Koliko priloga i bajtova ima korisnik: dokumenti (pdf, csv, xlsx) i slike, za ekran Arhiviranje.
+  usageFor(ownerId: number): { documents: { count: number; bytes: number }; images: { count: number; bytes: number } } {
+    const rows = this.db
+      .prepare('SELECT kind, COUNT(*) AS c, COALESCE(SUM(size), 0) AS s FROM attachments WHERE owner_user_id = ? GROUP BY kind')
+      .all(ownerId) as { kind: string; c: number; s: number }[];
+    const out = { documents: { count: 0, bytes: 0 }, images: { count: 0, bytes: 0 } };
+    for (const r of rows) {
+      const bucket = r.kind === 'image' ? out.images : out.documents;
+      bucket.count += Number(r.c);
+      bucket.bytes += Number(r.s);
+    }
+    return out;
+  }
+
   insertImage(ownerId: number, mime: string, data: Buffer, name: string): number {
     this.db.exec('BEGIN;');
     try {

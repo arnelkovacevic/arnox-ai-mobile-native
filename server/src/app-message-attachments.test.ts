@@ -139,3 +139,16 @@ test('brisanje priloga odvezuje ga od poruka', async () => {
   const got = (await (await api('GET', `/conversations/${conv}/messages`, undefined)).json()) as { messages: { id: string; attachments: unknown[] }[] };
   assert.deepEqual(got.messages.find((x) => x.id === msg)?.attachments, []);
 });
+
+test('brisanje razgovora briše i njegove priloge sa servera', async () => {
+  const conv = randomUUID();
+  const msg = randomUUID();
+  const att = ownAttachment(AUTH.userId);
+  await api('PUT', `/conversations/${conv}`, { title: 'Za brisanje' });
+  await api('POST', `/conversations/${conv}/messages`, { messages: [messageRow(msg, 'prilog', [att])] });
+  const before = attachments.usageFor(AUTH.userId).documents.count;
+  const res = await api('DELETE', `/conversations/${conv}`, undefined);
+  assert.equal(res.status, 204);
+  assert.equal(attachments.usageFor(AUTH.userId).documents.count, before - 1);
+  assert.equal(attachments.deleteOwned(AUTH.userId, att), false, 'prilog više ne postoji');
+});

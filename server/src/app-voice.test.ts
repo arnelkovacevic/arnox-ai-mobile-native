@@ -135,3 +135,36 @@ test('u logu nema sadržaja govora, samo broj bajtova i vrijeme', async () => {
     await stop();
   }
 });
+
+// Stanje glasa (za Postavke): da li je prepisivanje spremno, bez putanja na disku.
+test('stanje glasa: spremno samo kad postoje prepisivač i model', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'arnox-voice-status-'));
+  const modelFile = join(dir, 'ggml-test.bin');
+  writeFileSync(modelFile, 'model');
+  const cfg = { ...loadConfig({ SERVER_TOKEN: TOKEN }), voiceModelPath: modelFile };
+  const app = createApp({
+    accounts: AUTH.store,
+    config: cfg,
+    ollama: createOllamaClient(fake.url, 2000),
+    log: () => undefined,
+    heartbeatMs: 60_000,
+    tools: [],
+    transcriber,
+  });
+  const srv = createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()));
+  const b = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const res = await fetch(b + '/voice/status', { headers: { Authorization: `Bearer ${AUTH.token}` } });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.deepEqual(body, { available: true, engine: 'whisper.cpp', model: 'ggml-test.bin', languages: 'auto' });
+    assert.ok(!JSON.stringify(body).includes(dir), 'putanja na disku ne smije izaći iz servera');
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+  }
+});

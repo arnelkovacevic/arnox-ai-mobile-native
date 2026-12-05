@@ -56,6 +56,8 @@ const CONNECTOR_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMI
 export const VERIFYING_TOOL_NAMES: readonly string[] = [...CALENDAR_TOOL_NAMES, ...REMINDER_TOOL_NAMES];
 import { HISTORY_TOKEN_BUDGET } from './config.js';
 import { extractTextCalls } from './tools/text-calls.js';
+import { existsSync } from 'node:fs';
+import { createSystemSampler, type Sampler } from './system/stats.js';
 
 export interface AppDeps {
   config: ServerConfig;
@@ -66,6 +68,8 @@ export interface AppDeps {
   idleTimeoutMs?: number;
   // Najduže trajanje jednog odgovora (ms). Zadano 10 minuta; za testove se može skratiti.
   jobTimeoutMs?: number;
+  // Izvor stanja Maca (za testove se može zamijeniti).
+  systemSampler?: Sampler;
   // Prepisivanje glasa (whisper.cpp na Mac-u). Bez ovoga ruta vraća voice_unavailable.
   transcriber?: Transcriber;
   // Postavke alata korisnika (za provjeru pri pozivu i uputu za web). Bez ovoga važe zadane vrijednosti.
@@ -131,6 +135,10 @@ const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'uploa
   '/attachments/image': { methods: ['POST'], limit: 'image' },
   // Glas u tekst (JSON, base64 snimka): posebna granica, zasebno od slika.
   '/voice/transcribe': { methods: ['POST'], limit: 'voice' },
+  '/voice/status': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/system/stats': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/system/details': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/attachments/usage': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/auth/login': { methods: ['POST'], limit: 'get' },
   '/auth/logout': { methods: ['POST'], limit: 'get' },
   '/auth/me': { methods: ['GET', 'HEAD'], limit: 'get' },
@@ -310,6 +318,8 @@ function parseConversationPatch(body: unknown): ConversationPatch | null {
 
 export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResponse) => void {
   const { config, ollama } = deps;
+  // Stanje Maca za ekran Sistem i motor (prati CPU između zahtjeva).
+  const systemSampler = deps.systemSampler ?? createSystemSampler();
   const log = deps.log ?? (() => {});
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
   const idleTimeoutMs = deps.idleTimeoutMs ?? 120_000;
@@ -1222,8 +1232,11 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
 
     if (method === 'DELETE') {
       req.resume();
+      // Prilozi razgovora se brišu zajedno sa njim (inače ostaju u bazi priloga bez ikakvog razgovora).
+      const linked = [...hist.attachmentLinks(user.id, id).values()].flat();
       const removed = hist.deleteConversation(user.id, id, Date.now());
       if (!removed) return reply(res, 404, { error: 'not_found' }, cors);
+      for (const aid of new Set(linked)) deps.attachments?.deleteOwned(user.id, aid);
       res.writeHead(204, { ...SECURITY_HEADERS, ...cors });
       res.end();
       return 204;
@@ -1339,7 +1352,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       return reply(res, parsed.status, { error: parsed.code }, cors);
     }
     const started = Date.now();
-    const id = (deps.attachments as AttachmentStore).insertImage(user.id, parsed.mime, parsed.data, parsed.mime === 'image/png' ? 'slika.png' : 'slika.jpg');
+    const id = (deps.attachments as AttachmentStore).insertImage(user.id, parsed.mime, parsed.data, parsed.name);
     log(`IMAGE upload_ok user=${user.id} bytes=${parsed.data.length} ms=${Date.now() - started}`);
     return reply(res, 200, { id, kind: 'image', mime: parsed.mime, bytes: parsed.data.length }, cors);
   }
@@ -1733,6 +1746,51 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (path === '/voice/transcribe') {
       return handleVoiceTranscribe(req, res, cors, user as ResolvedUser);
     }
+    if (path === '/system/stats') {
+      req.resume();
+      // Stanje Maca (procesor, memorija, disk). Mjeri se na zahtjev; jeftino, bez sadržaja korisnika.
+      const stats = await systemSampler.sample();
+      return reply(res, 200, stats, cors);
+    }
+    if (path === '/system/details') {
+      req.resume();
+      // Detalji uređaja za modal: macOS, vrijeme rada, Ollama i glas. Samo očitavanja, bez tajnih podataka.
+      const [sample, info] = await Promise.all([systemSampler.sample(), systemSampler.details()]);
+      let ollamaVersion: string | null = null;
+      let modelsCount: number | null = null;
+      try {
+        ollamaVersion = await ollama.version();
+        modelsCount = (await ollama.listModels()).length;
+      } catch {
+        // Ollama nije dostupna: prikazuje se kao nedostupna, ostalo radi.
+      }
+      return reply(
+        res,
+        200,
+        {
+          device: sample.device,
+          osVersion: info.osVersion,
+          uptimeSeconds: info.uptimeSeconds,
+          cores: info.cores,
+          cpuGhz: info.cpuGhz,
+          ollamaVersion,
+          modelsCount,
+          voiceReady: deps.transcriber !== undefined && existsSync(config.voiceModelPath),
+        },
+        cors
+      );
+    }
+    if (path === '/attachments/usage') {
+      req.resume();
+      if (!deps.attachments) return reply(res, 503, { error: 'attachments_disabled' }, cors);
+      return reply(res, 200, (deps.attachments as AttachmentStore).usageFor((user as ResolvedUser).id), cors);
+    }
+    if (path === '/voice/status') {
+      req.resume();
+      // Stanje glasa za Postavke: da li je prepisivač podešen i da li model postoji. Bez putanja na disku.
+      const modelName = config.voiceModelPath.split(/[\\/]/).pop() ?? '';
+      return reply(res, 200, { available: deps.transcriber !== undefined && existsSync(config.voiceModelPath), engine: 'whisper.cpp', model: modelName, languages: 'auto' }, cors);
+    }
     if (path === '/upload') {
       if (!deps.attachments) {
         req.resume();
@@ -1836,6 +1894,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           supports_tools: caps.includes('tools'),
           supports_vision: caps.includes('vision'),
           supports_thinking: caps.includes('thinking'),
+          supports_audio: caps.includes('audio'),
           capabilities_known: known,
         });
       }

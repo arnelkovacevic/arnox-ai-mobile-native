@@ -1,5 +1,5 @@
 // Projekti: lista (kartice) ili prazno stanje. Logo lijevo, naslov u sredini, plus desno (kao na slici 37).
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,10 @@ import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 import type { Palette } from '@/constants/tokens';
 import { useOwner, useProjects } from '@/projects/use-projects';
+import { useSQLiteContext } from '@/db';
+import { listConversations, type ListedConversation } from '@/db/conversations';
+import { getConversationsVersion, subscribeConversations } from '@/chat/conversationsStore';
+import { BottomSearch } from '@/components/bottom-search';
 
 export default function ProjectsScreen() {
   const router = useRouter();
@@ -20,6 +24,27 @@ export default function ProjectsScreen() {
   const { width } = useWindowDimensions();
   const { owner } = useOwner();
   const projects = useProjects(owner);
+  const db = useSQLiteContext();
+  // Pretraga: projekti po nazivu i razgovori (po naslovu i sadržaju poruka), kao glavna pretraga.
+  const [query, setQuery] = useState('');
+  const version = useSyncExternalStore(subscribeConversations, getConversationsVersion, getConversationsVersion);
+  const [chatHits, setChatHits] = useState<ListedConversation[]>([]);
+  const q = query.trim();
+  useEffect(() => {
+    if (owner === null || q === '') return;
+    let alive = true;
+    listConversations(db, owner, q)
+      .then((rows) => {
+        if (alive) setChatHits(rows);
+      })
+      .catch(() => {
+        if (alive) setChatHits([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [db, owner, q, version]);
+  const projectHits = q === '' ? [] : projects.filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
 
   // Dvije kolone: margine 16 sa obje strane, razmak 12 između kartica.
   const cardWidth = (width - 32 - 12) / 2;
@@ -41,7 +66,32 @@ export default function ProjectsScreen() {
         </View>
       </View>
 
-      {projects.length === 0 ? (
+      {q !== '' ? (
+        <ScrollView contentContainerStyle={[styles.results, { paddingBottom: bottom + 96 }]} keyboardShouldPersistTaps="handled">
+          {projectHits.length === 0 && chatHits.length === 0 ? <Text style={styles.noResults}>{t('searchNone')}</Text> : null}
+          {projectHits.length > 0 ? <Text style={styles.resultsTitle}>{t('searchProjectsTitle')}</Text> : null}
+          {projectHits.map((p) => (
+            <Pressable
+              key={`p-${p.id}`}
+              style={styles.resultRow}
+              onPress={() => router.push({ pathname: '/projects/[id]', params: { id: String(p.id) } })}>
+              <Ionicons name="folder-outline" size={20} color={colors.icon} />
+              <Text style={styles.resultText} numberOfLines={1}>
+                {p.name}
+              </Text>
+            </Pressable>
+          ))}
+          {chatHits.length > 0 ? <Text style={styles.resultsTitle}>{t('searchChatsTitle')}</Text> : null}
+          {chatHits.map((c) => (
+            <Pressable key={`c-${c.id}`} style={styles.resultRow} onPress={() => router.push(`/chat/${c.id}`)}>
+              <Ionicons name="chatbubble-outline" size={20} color={colors.icon} />
+              <Text style={styles.resultText} numberOfLines={1}>
+                {c.title}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : projects.length === 0 ? (
         <View style={styles.empty}>
           <View style={styles.emptyIcon}>
             <Ionicons name="folder-outline" size={40} color={colors.icon} />
@@ -68,6 +118,7 @@ export default function ProjectsScreen() {
           ))}
         </ScrollView>
       )}
+      <BottomSearch value={query} onChangeText={setQuery} />
     </View>
   );
 }
@@ -108,6 +159,35 @@ function makeStyles(c: Palette) {
       justifyContent: 'center',
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
+    },
+    results: {
+      paddingHorizontal: 16,
+      paddingTop: 8,
+      gap: 4,
+    },
+    resultsTitle: {
+      fontSize: 13,
+      color: c.textSecondary,
+      marginTop: 12,
+      marginBottom: 4,
+    },
+    resultRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingVertical: 12,
+      paddingHorizontal: 4,
+    },
+    resultText: {
+      flex: 1,
+      fontSize: 17,
+      color: c.text,
+    },
+    noResults: {
+      textAlign: 'center',
+      color: c.textSecondary,
+      marginTop: 40,
+      fontSize: 16,
     },
     grid: {
       flexDirection: 'row',

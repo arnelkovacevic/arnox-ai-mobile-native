@@ -1,6 +1,6 @@
 // Projekat: naslov sa folder ikonom, tri tačkice (uredi, obriši), lista razgovora i dugme Nova chat.
 // Izbornik razgovora ima iste radnje kao bočni meni, plus "Ukloni iz projekta" (kao na slici 41).
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -8,11 +8,13 @@ import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from '@/db';
 import type { ListedConversation } from '@/db/conversations';
-import { deleteProject, setConversationProject } from '@/db/projects';
+import { deleteProject, searchProjectConversations, setConversationProject } from '@/db/projects';
+import { BottomSearch } from '@/components/bottom-search';
 import { RoundHeaderButton, useSettingsStyles } from '@/components/settings-ui';
 import { ActionMenu, type ActionItem } from '@/components/action-menu';
+import { PinIcon } from '@/components/pin-icon';
 import { useCallWithToast, useDialog } from '@/components/overlays';
-import { notifyConversationsChanged } from '@/chat/conversationsStore';
+import { getConversationsVersion, notifyConversationsChanged, subscribeConversations } from '@/chat/conversationsStore';
 import { useChatActions } from '@/chat/use-chat-actions';
 import { useOwner, useProject } from '@/projects/use-projects';
 import { useI18n } from '@/i18n';
@@ -42,6 +44,26 @@ export default function ProjectScreen() {
   const { owner } = useOwner();
   const { project, chats, loaded } = useProject(owner, projectId);
   const [menu, setMenu] = useState<Menu>(null);
+  // Pretraga razgovora u ovom projektu (po naslovu i sadržaju poruka).
+  const [query, setQuery] = useState('');
+  const q = query.trim();
+  const version = useSyncExternalStore(subscribeConversations, getConversationsVersion, getConversationsVersion);
+  const [found, setFound] = useState<ListedConversation[]>([]);
+  useEffect(() => {
+    if (owner === null || q === '') return;
+    let alive = true;
+    searchProjectConversations(db, owner, projectId, q)
+      .then((rows) => {
+        if (alive) setFound(rows);
+      })
+      .catch(() => {
+        if (alive) setFound([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [db, owner, projectId, q, version]);
+  const shown = q === '' ? chats : found;
 
   const onEditProject = () => router.push({ pathname: '/projects/new', params: { id: String(projectId) } });
 
@@ -81,7 +103,7 @@ export default function ProjectScreen() {
         ]
       : menu?.kind === 'chat'
         ? [
-            { key: 'pin', label: menu.item.pinned ? t('unpin') : t('pin'), icon: menu.item.pinned ? 'pin' : 'pin-outline', onPress: () => void onTogglePin(menu.item) },
+            { key: 'pin', label: menu.item.pinned ? t('unpin') : t('pin'), iconNode: <PinIcon size={22} color={colors.text} filled={menu.item.pinned} />, onPress: () => void onTogglePin(menu.item) },
             { key: 'rename', label: t('rename'), icon: 'pencil-outline', onPress: () => void onRename(menu.item) },
             { key: 'remove', label: t('projectRemoveChat'), icon: 'folder-outline', onPress: () => void onRemoveFromProject(menu.item) },
             { key: 'delete', label: t('delete'), icon: 'trash-outline', danger: true, onPress: () => void onDelete(menu.item) },
@@ -108,7 +130,7 @@ export default function ProjectScreen() {
 
       {!loaded ? null : !project ? (
         <Text style={styles.missing}>{t('projectMissing')}</Text>
-      ) : chats.length === 0 ? (
+      ) : q === '' && chats.length === 0 ? (
         <View style={styles.empty}>
           <View style={styles.emptyIcon}>
             <Ionicons name="chatbubble-outline" size={36} color={colors.icon} />
@@ -121,14 +143,15 @@ export default function ProjectScreen() {
           </Pressable>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingBottom: bottom + 96, paddingHorizontal: 10, paddingTop: 6 }}>
-          {chats.map((c) => (
+        <ScrollView contentContainerStyle={{ paddingBottom: bottom + 150, paddingHorizontal: 10, paddingTop: 6 }} keyboardShouldPersistTaps="handled">
+          {q !== '' && shown.length === 0 ? <Text style={styles.missing}>{t('searchNone')}</Text> : null}
+          {shown.map((c) => (
             <Pressable
               key={String(c.id)}
               style={styles.chatRow}
               onPress={() => router.push(`/chat/${c.id}`)}
               onLongPress={(e) => openChatMenu(c, e.nativeEvent.pageY)}>
-              {c.pinned ? <Ionicons name="pin" size={13} color={colors.textSecondary} /> : null}
+              {c.pinned ? <PinIcon size={14} color={colors.textSecondary} filled /> : null}
               <Text numberOfLines={1} style={styles.chatTitle}>
                 {c.title}
               </Text>
@@ -141,7 +164,7 @@ export default function ProjectScreen() {
       )}
 
       {project && chats.length > 0 ? (
-        <View style={[styles.bottomBar, { paddingBottom: bottom + 16 }]} pointerEvents="box-none">
+        <View style={[styles.bottomBar, { paddingBottom: bottom + 76 }]} pointerEvents="box-none">
           <Pressable style={styles.bottomPill} onPress={newChat}>
             <BlurView intensity={45} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
             <Ionicons name="create-outline" size={20} color={colors.icon} />
@@ -149,6 +172,8 @@ export default function ProjectScreen() {
           </Pressable>
         </View>
       ) : null}
+
+      {project && chats.length > 0 ? <BottomSearch value={query} onChangeText={setQuery} /> : null}
 
       {menu ? <ActionMenu items={menuItems} top={menu.top} side={menu.kind === 'project' ? 'right' : 'left'} onClose={() => setMenu(null)} /> : null}
     </View>
