@@ -26,3 +26,8 @@ android/
 # Ostalo
 *.tsbuildinfo
 expo-env.d.ts
+
+# Potpisivanje Androida (EAS upravlja ključevima, ali za svaki slučaj)
+*.keystore
+*.jks
+credentials.json
