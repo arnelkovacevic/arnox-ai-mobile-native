@@ -5,14 +5,13 @@ Traffic goes over a private network (Tailscale), and the model runs locally thro
 
 ## ⚠️ Platform support
 
-**Everything in this project has been tested on macOS only.** Windows and Linux have not been tested.
+**The project has been tested on macOS and iOS.** Windows and Linux have not been tested.
 
-| Part | macOS | Windows | Linux |
-|---|:---:|:---:|:---:|
-| Server (`server/`) | ✅ tested | ❌ not tested | ❌ not tested |
-| Mobile app, development with Expo Go (`app/`) | ✅ tested | ❌ not tested | ❌ not tested |
-| Android APK build with EAS | ✅ tested | ❌ not tested | ❌ not tested |
-| iOS | ❌ not tested | ❌ not tested | — |
+| Part | macOS | iOS | Windows | Linux |
+|---|:---:|:---:|:---:|:---:|
+| Server (`server/`) | ✅ tested | — | ❌ not tested | ❌ not tested |
+| Mobile app, development with Expo Go (`app/`) | ✅ tested | ✅ tested | ❌ not tested | ❌ not tested |
+| Android APK build with EAS | ✅ tested | — | ❌ not tested | ❌ not tested |
 
 Some features use macOS-only tools, so they will not work on other systems without changes:
 

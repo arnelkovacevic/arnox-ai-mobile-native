@@ -93,7 +93,7 @@ flowchart LR
 
 ## ⚡ Quick start
 
-> ⚠️ **Tested on macOS only.** Windows and Linux have not been tested. Some features (system monitor, voice) use macOS-only tools. See the [platform support table](docs/SETUP.md).
+> ⚠️ **Tested on macOS and iOS.** Windows and Linux have not been tested. The server's system monitor and voice input use macOS-only tools. See the [platform support table](docs/SETUP.md).
 
 ```sh
 npm run setup:hooks                # install the personal-data pre-commit hook (repo root)
