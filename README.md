@@ -20,6 +20,7 @@ conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your 
   <a href="#-quick-start"><img alt="Quick start" src="https://img.shields.io/badge/%F0%9F%9A%80%20Quick%20start-7c3aed?style=flat-square"></a>
   <a href="docs/SETUP.md"><img alt="Setup guide" src="https://img.shields.io/badge/%F0%9F%93%96%20Setup%20guide-2563eb?style=flat-square"></a>
   <a href="https://github.com/arnelkovacevic/arnox-ai-mobile-native/issues"><img alt="Report an issue" src="https://img.shields.io/badge/%F0%9F%90%9B%20Report%20an%20issue-0f766e?style=flat-square"></a>
+  <a href="https://arnox.dev"><img alt="Website" src="https://img.shields.io/badge/%F0%9F%8C%90%20arnox.dev-111827?style=flat-square"></a>
 </p>
 
 <img src="docs/media/flow.svg" alt="Animated diagram: the mobile app sends requests over Tailscale to the server, which forwards them to a local Ollama model" width="860">
@@ -177,6 +178,10 @@ Issues and pull requests are welcome. Before opening a pull request:
 3. Keep personal data (addresses, e-mails, local paths) out of commits. The hook will stop you if you add some.
 
 ---
+
+## 📬 Contact
+
+- 🌐 Website: [arnox.dev](https://arnox.dev)
 
 ## 📄 License
 
