@@ -1,0 +1,14 @@
+# gitleaks: osnovna pravila + očigledni testni fixture-i (nijesu tajne).
+# Allowlist je vezan za tačne vrijednosti, ne za cijele fajlove, da prave tajne ostanu vidljive.
+title = "ArnoxAI-Mob"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Testni fixture-i iz unit testova"
+regexes = [
+  '''TAJN[AIO]?-[A-Z0-9-]+''',
+  '''SINKRONIZOVANA-TAJNA-[0-9]+''',
+  '''Dobra-Lozinka-1''',
+]

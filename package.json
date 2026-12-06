@@ -1,0 +1,9 @@
+{
+  "name": "arnoxai-mob",
+  "private": true,
+  "description": "Repozitorij: skripte i hook-ovi. Aplikacija je u app/, server u server/.",
+  "scripts": {
+    "setup:hooks": "git config core.hooksPath .githooks && chmod +x .githooks/pre-commit scripts/check-personal-data.sh",
+    "check:personal-data": "scripts/check-personal-data.sh"
+  }
+}
