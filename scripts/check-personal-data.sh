@@ -37,6 +37,12 @@ else
 fi
 for p in "${SKIP[@]}"; do rm -f "$TMP/$p"; done
 
+# Izuzetak: javni kontakt e-mail autora, dozvoljen SAMO u README.md. Uklanja se samo iz kopije za skeniranje.
+# Ista adresa u bilo kom drugom fajlu i dalje se prijavljuje.
+if [ -f "$TMP/README.md" ]; then
+  ALLOW='arnel\.kovacevic@icloud\.com' perl -pi -e 's/$ENV{ALLOW}//g' "$TMP/README.md"
+fi
+
 status=0
 
 # 1) Obrasci: putanja i broj reda, bez sadržaja.
