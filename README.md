@@ -23,7 +23,7 @@ conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your 
   <a href="https://arnox.dev"><img alt="Website" src="https://img.shields.io/badge/%F0%9F%8C%90%20arnox.dev-111827?style=flat-square"></a>
 </p>
 
-<img src="docs/media/flow.svg" alt="Animated diagram: the mobile app sends requests over Tailscale to the server, which forwards them to a local Ollama model" width="860">
+<img src="docs/media/00-hero.gif" alt="ArnoxAI Mobile in action" width="860">
 
 </div>
 
@@ -69,6 +69,10 @@ Per-user accounts, bearer-token API, rate limiting, and a server that only talks
 ---
 
 ## 🧭 How it works
+
+<p align="center">
+  <img src="docs/media/flow.svg" alt="Animated diagram: the mobile app sends requests over Tailscale to the server, which forwards them to a local Ollama model" width="860">
+</p>
 
 ```mermaid
 flowchart LR
@@ -141,15 +145,66 @@ npx expo start                     # open in Expo Go or a development build
 
 ---
 
-## 📸 Screenshots
+## 🎬 See it in action
 
-> Screenshots are coming soon.
+### 🚀 First launch
 
-<!-- When the images are added, replace this block with a table like:
-| Chat | Projects | Voice | System |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/media/chat.png" width="200"> | <img src="docs/media/projects.png" width="200"> | <img src="docs/media/voice.png" width="200"> | <img src="docs/media/system.png" width="200"> |
--->
+<p align="center">
+  <img src="docs/media/01-welcome.gif" width="260" alt="Welcome screen">
+  <br><sub><b>Start with a clean welcome screen</b></sub>
+</p>
+
+---
+
+### 💬 Chat
+
+<table>
+<tr>
+<td align="center" width="50%">
+  <img src="docs/media/03-chat-streaming.gif" width="260" alt="Streaming chat">
+  <br><sub><b>Answers stream in as they are generated</b></sub>
+</td>
+<td align="center" width="50%">
+  <img src="docs/media/04-response-stats.gif" width="260" alt="Response statistics">
+  <br><sub><b>Speed and details for every response</b></sub>
+</td>
+</tr>
+</table>
+
+---
+
+### 🧠 Models
+
+<p align="center">
+  <img src="docs/media/02-model-picker.gif" width="260" alt="Model picker">
+  <br><sub><b>Pick any model that Ollama serves</b></sub>
+</p>
+
+---
+
+### 🔌 Connectors and tools
+
+<table>
+<tr>
+<td align="center" width="50%">
+  <img src="docs/media/06-connectors.gif" width="260" alt="Connectors">
+  <br><sub><b>Calendar, reminders, contacts and Gmail</b></sub>
+</td>
+<td align="center" width="50%">
+  <img src="docs/media/07-tools-light.gif" width="260" alt="Built-in tools">
+  <br><sub><b>Built-in tools in action</b></sub>
+</td>
+</tr>
+</table>
+
+---
+
+### ⚙️ System
+
+<p align="center">
+  <img src="docs/media/05-system-engine.gif" width="260" alt="System and engine monitor">
+  <br><sub><b>Live system and engine monitor</b></sub>
+</p>
 
 ---
 
@@ -163,7 +218,7 @@ npx expo start                     # open in Expo Go or a development build
 
 ## 🗺️ Roadmap
 
-- [ ] Screenshot gallery and a short demo video
+- [ ] Short narrated demo video
 - [ ] Release build for iOS
 - [ ] Documentation in more languages
 
