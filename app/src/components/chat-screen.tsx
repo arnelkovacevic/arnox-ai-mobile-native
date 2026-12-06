@@ -604,7 +604,9 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
           }}
         />
       )}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* Android 15+ (edge-to-edge, targetSdk 36) ne mijenja veličinu prozora kad se otvori tastatura,
+          pa padding mora na oba OS-a; inače se polje za unos sakrije ispod tastature. */}
+      <KeyboardAvoidingView behavior="padding">
         {/* Dugme za dno: visina 0, pa se "bottom" računa od vrha unosa (iznad polja za poruku). */}
         <View style={styles.jumpAnchor}>
           {showJump && !empty ? (
