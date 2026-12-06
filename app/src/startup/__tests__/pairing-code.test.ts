@@ -4,7 +4,7 @@ import { sha256Bytes } from '@/startup/sha256';
 
 const URL_ = 'http://203.0.113.10:8787';
 // Isti vektori kao u server/src/pairing-code.test.ts (provjereni u Pythonu).
-const VECTOR = 'ARX-D1T7-8W1T-5WQK-2C1G-5RRK-4CHE-64RK-EBHM-64X3-GDSR-6W-APB0';
+const VECTOR = 'ARX-D1T7-8W1T-5WQK-4C1K-5RR2-WC9H-6CQ3-2C1T-70VK-GDR-46V3';
 const VECTOR_HTTPS = 'ARX-D1T7-8W3K-78QJ-YRBJ-DSQQ-GBK5-F1GP-TW3C-CMQ6-6VVD-AK1G';
 
 const hex = (bytes: number[]) => bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -25,19 +25,19 @@ describe('ARX kod: referentni i round-trip', () => {
   });
 
   it('kontrolna suma je prva 4 znaka base32 od sha256 tijela', () => {
-    expect(checksumOf('D1T78W1T5WQK2C1G5RRK4CHE64RKEBHM64X3GDSR6W')).toBe('APB0');
+    expect(checksumOf('D1T78W1T5WQK4C1K5RR2WC9H6CQ32C1T70VKGDR')).toBe('46V3');
   });
 });
 
 describe('ARX kod: neosjetljivost i greške', () => {
   it('mala slova, crtice i razmaci se ignorišu', () => {
     expect(decodePairingCode(VECTOR.toLowerCase())).toEqual({ ok: true, url: URL_ });
-    expect(decodePairingCode('  arx d1t7 8w1t 5wqk 2c1g 5rrk 4che 64rk ebhm 64x3 gdsr 6wapb0 ')).toEqual({ ok: true, url: URL_ });
+    expect(decodePairingCode('  arx d1t7 8w1t 5wqk 4c1k 5rr2 wc9h 6cq3 2c1t 70vk gdr 46v3 ')).toEqual({ ok: true, url: URL_ });
   });
 
   it('greška u jednom znaku pada na kontrolnoj sumi', () => {
     expect(decodePairingCode(VECTOR.replace('D1T7', 'D2T7'))).toEqual({ ok: false, reason: 'checksum' });
-    expect(decodePairingCode(VECTOR.replace('APB0', 'APB1'))).toEqual({ ok: false, reason: 'checksum' });
+    expect(decodePairingCode(VECTOR.replace('46V3', '46V4'))).toEqual({ ok: false, reason: 'checksum' });
   });
 
   it('prazan tekst, drugi QR (https adresa bez ARX prefiksa) i prekratak kod se odbijaju bez pada', () => {
@@ -47,6 +47,6 @@ describe('ARX kod: neosjetljivost i greške', () => {
   });
 
   it('znak van abecede se odbija', () => {
-    expect(decodePairingCode('ARX-U1T7-8W1T-5WQK-2C1G-5RRK-4CHE-64RK-EBHM-64X3-GDSR-6W-APB0')).toEqual({ ok: false, reason: 'alphabet' });
+    expect(decodePairingCode('ARX-U1T7-8W1T-5WQK-4C1K-5RR2-WC9H-6CQ3-2C1T-70VK-GDR-46V3')).toEqual({ ok: false, reason: 'alphabet' });
   });
 });

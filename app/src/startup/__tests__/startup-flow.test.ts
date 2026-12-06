@@ -56,12 +56,12 @@ describe('pingErrorKey', () => {
 describe('connectWithCode (tok odlučivanja sa kodom)', () => {
   const URL_ = 'http://203.0.113.10:8787';
   // Kod generisan na serveru za ovu adresu (isti algoritam, provjeren u Pythonu).
-  const CODE = 'ARX-D1T7-8W1T-5WQK-2C1G-5RRK-4CHE-64RK-EBHM-64X3-GDSR-6W-APB0';
+  const CODE = 'ARX-D1T7-8W1T-5WQK-4C1K-5RR2-WC9H-6CQ3-2C1T-70VK-GDR-46V3';
 
   it('neispravan kod: poruka, bez mreže i bez spremanja', async () => {
     const ping = jest.fn();
     const save = jest.fn();
-    const r = await connectWithCode(CODE.replace('APB0', 'APB1'), { ping, save });
+    const r = await connectWithCode(CODE.replace('46V3', '46V4'), { ping, save });
     expect(r).toEqual({ ok: false, key: 'pairBadCode' });
     expect(ping).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();

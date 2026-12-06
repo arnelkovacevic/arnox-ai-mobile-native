@@ -4,7 +4,7 @@ import { parseServerAddress } from '@/storage/backend';
 describe('parseServerAddress', () => {
   it('dodaje http:// kad nema sheme i čisti razmake i završni /', () => {
     expect(parseServerAddress(' 203.0.113.10:8787/ ')).toEqual({ ok: true, url: 'http://203.0.113.10:8787' });
-    expect(parseServerAddress('100 .122.117.41:8787')).toEqual({ ok: true, url: 'http://203.0.113.10:8787' });
+    expect(parseServerAddress('203 .0.113.10:8787')).toEqual({ ok: true, url: 'http://203.0.113.10:8787' });
   });
 
   it('zadržava postojeću shemu i https bez porta (standardni 443)', () => {

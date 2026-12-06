@@ -13,7 +13,7 @@ import { issueSession } from './auth/session.js';
 
 const URL_ = 'http://203.0.113.10:8787';
 // Referentni kodovi, izračunati i nezavisno provjereni u Pythonu (base32 + sha256).
-const VECTOR = 'ARX-D1T7-8W1T-5WQK-2C1G-5RRK-4CHE-64RK-EBHM-64X3-GDSR-6W-APB0';
+const VECTOR = 'ARX-D1T7-8W1T-5WQK-4C1K-5RR2-WC9H-6CQ3-2C1T-70VK-GDR-46V3';
 const VECTOR_HTTPS = 'ARX-D1T7-8W3K-78QJ-YRBJ-DSQQ-GBK5-F1GP-TW3C-CMQ6-6VVD-AK1G';
 
 test('referentni kodovi: tačno oblik i tačna kontrolna suma', () => {
@@ -32,7 +32,7 @@ test('round-trip za IP, IP s portom i https s domenom', () => {
 
 test('neosjetljivo na velika i mala slova, crtice i razmake', () => {
   assert.deepEqual(decodePairingCode(VECTOR.toLowerCase()), { ok: true, url: URL_ });
-  assert.deepEqual(decodePairingCode('  ARX D1T7 8W1T 5WQK 2C1G 5RRK 4CHE 64RK EBHM 64X3 GDSR 6WAPB0 '), { ok: true, url: URL_ });
+  assert.deepEqual(decodePairingCode('  ARX D1T7 8W1T 5WQK 4C1K 5RR2 WC9H 6CQ3 2C1T 70VK GDR 46V3 '), { ok: true, url: URL_ });
   assert.deepEqual(decodePairingCode(VECTOR.replace(/-/g, '')), { ok: true, url: URL_ });
 });
 
@@ -40,7 +40,7 @@ test('greška u jednom znaku pada na kontrolnoj sumi', () => {
   // Zamijenjen znak u tijelu (1 -> 2).
   assert.deepEqual(decodePairingCode(VECTOR.replace('D1T7', 'D2T7')), { ok: false, reason: 'checksum' });
   // Zamijenjen znak u kontrolnoj grupi.
-  assert.deepEqual(decodePairingCode(VECTOR.replace('APB0', 'APB1')), { ok: false, reason: 'checksum' });
+  assert.deepEqual(decodePairingCode(VECTOR.replace('46V3', '46V4')), { ok: false, reason: 'checksum' });
 });
 
 test('loš prefiks, prazan tekst i prekratak kod se odbijaju bez pada', () => {

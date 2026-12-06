@@ -94,7 +94,7 @@ test('izolacija: korisnik B ne vidi ni ne mijenja postavke korisnika A', async (
 
 test('dnevnik ne sadrži nazive naloga ni kalendara', () => {
   const all = LOG.join('\n');
-  assert.equal(all.includes('you'), false);
+  assert.equal(all.includes('you@example.com'), false);
   assert.equal(all.includes('Holidays in Italy'), false);
   assert.equal(all.includes('CALENDAR settings_changed'), true);
 });

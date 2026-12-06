@@ -5,7 +5,10 @@ import type { AccountStore } from './store.js';
 import type { AttachmentStore } from '../attachments/store.js';
 
 // Račun vlasnika aplikacije: ne briše se nikad, ni uz potvrdu.
-export const OWNER_EMAIL = 'you@example.com';
+// E-mail vlasnika dolazi iz OWNER_EMAIL (server/.env ili izvoz u shell). Bez te vrijednosti brisanje se odbija.
+export function ownerEmailFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.OWNER_EMAIL ?? '').trim().toLowerCase();
+}
 
 export interface DeletionCounts {
   sessions: number;
@@ -17,7 +20,9 @@ export interface DeletionCounts {
   attachments: number;
 }
 
-export type DeletionPlan = { ok: true; userId: number; counts: DeletionCounts } | { ok: false; reason: 'not_found' | 'owner' };
+export type DeletionPlan =
+  | { ok: true; userId: number; counts: DeletionCounts }
+  | { ok: false; reason: 'not_found' | 'owner' | 'owner_not_configured' };
 
 // Ispravno potvrđivanje: tačan e-mail (bez razlike u velikim slovima na krajevima).
 export function confirmationMatches(typed: string, email: string): boolean {
@@ -30,9 +35,16 @@ function count(accounts: AccountStore, sql: string, ...params: (string | number)
 }
 
 // Računa šta bi bilo obrisano za korisnika (bez brisanja).
-export function planUserDeletion(accounts: AccountStore, attachments: AttachmentStore, email: string): DeletionPlan {
+export function planUserDeletion(
+  accounts: AccountStore,
+  attachments: AttachmentStore,
+  email: string,
+  ownerEmail: string = ownerEmailFromEnv(),
+): DeletionPlan {
+  // Bez vlasnika nije moguće znati šta se smije brisati: sve se odbija.
+  if (!ownerEmail) return { ok: false, reason: 'owner_not_configured' };
   const normalized = email.trim().toLowerCase();
-  if (normalized === OWNER_EMAIL) return { ok: false, reason: 'owner' };
+  if (normalized === ownerEmail.trim().toLowerCase()) return { ok: false, reason: 'owner' };
   const user = accounts.findUserByEmail(normalized);
   if (!user) return { ok: false, reason: 'not_found' };
   const id = user.id;

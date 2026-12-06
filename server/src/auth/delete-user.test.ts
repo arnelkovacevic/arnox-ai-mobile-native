@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { AccountStore } from './store.js';
 import { AttachmentStore } from '../attachments/store.js';
-import { OWNER_EMAIL, confirmationMatches, executeUserDeletion, planUserDeletion } from './delete-user.js';
+import { confirmationMatches, executeUserDeletion, ownerEmailFromEnv, planUserDeletion } from './delete-user.js';
+
+// Vlasnik za testove: dolazi iz parametra, ne iz stvarnog okruženja.
+const OWNER_EMAIL = 'owner@example.com';
 
 function setup() {
   const accounts = new AccountStore(':memory:');
@@ -20,9 +23,19 @@ function setup() {
   return { accounts, attachments, owner, test };
 }
 
+test('OWNER_EMAIL se čita iz okruženja, normalizovan', () => {
+  assert.equal(ownerEmailFromEnv({}), '');
+  assert.equal(ownerEmailFromEnv({ OWNER_EMAIL: '  Owner@Example.COM ' }), 'owner@example.com');
+});
+
+test('bez OWNER_EMAIL nijedno brisanje nije dozvoljeno', () => {
+  const { accounts, attachments } = setup();
+  assert.deepEqual(planUserDeletion(accounts, attachments, 'test@test.invalid', ''), { ok: false, reason: 'owner_not_configured' });
+});
+
 test('plan računa podatke bez brisanja', () => {
   const { accounts, attachments, test } = setup();
-  const plan = planUserDeletion(accounts, attachments, 'test@test.invalid');
+  const plan = planUserDeletion(accounts, attachments, 'test@test.invalid', OWNER_EMAIL);
   assert.equal(plan.ok, true);
   if (plan.ok) {
     assert.equal(plan.userId, test);
@@ -35,12 +48,12 @@ test('plan računa podatke bez brisanja', () => {
 
 test('račun vlasnika se ne briše, ni za plan', () => {
   const { accounts, attachments } = setup();
-  assert.deepEqual(planUserDeletion(accounts, attachments, OWNER_EMAIL), { ok: false, reason: 'owner' });
+  assert.deepEqual(planUserDeletion(accounts, attachments, OWNER_EMAIL, OWNER_EMAIL), { ok: false, reason: 'owner' });
 });
 
 test('nepostojeći e-mail: nije pronađen', () => {
   const { accounts, attachments } = setup();
-  assert.deepEqual(planUserDeletion(accounts, attachments, 'nema@test.invalid'), { ok: false, reason: 'not_found' });
+  assert.deepEqual(planUserDeletion(accounts, attachments, 'nema@test.invalid', OWNER_EMAIL), { ok: false, reason: 'not_found' });
 });
 
 test('potvrda mora biti tačan e-mail', () => {
