@@ -1,6 +1,8 @@
 <div align="center">
 
-# ✨ ArnoxAI-Mob
+<img src="app/assets/images/icon.png" alt="ArnoxAI-Mob logo" width="120">
+
+# ArnoxAI-Mob
 
 **Your own AI chat, running on your own machine.**
 
@@ -8,17 +10,19 @@ A native mobile app that talks to a small server on your computer, which forward
 conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your hardware.
 
 <p>
-  <img alt="Expo" src="https://img.shields.io/badge/Expo-SDK%2058-000020?style=for-the-badge&logo=expo&logoColor=white">
-  <img alt="React Native" src="https://img.shields.io/badge/React%20Native-61DAFB?style=for-the-badge&logo=react&logoColor=black">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white">
-  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-22+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white">
-  <img alt="Ollama" src="https://img.shields.io/badge/Ollama-local%20models-111111?style=for-the-badge&logo=ollama&logoColor=white">
-  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-local%20data-003B57?style=for-the-badge&logo=sqlite&logoColor=white">
-  <img alt="Tailscale" src="https://img.shields.io/badge/Tailscale-private%20network-000000?style=for-the-badge&logo=tailscale&logoColor=white">
-  <img alt="License" src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge">
+  <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge">
+  <img alt="Expo SDK 58" src="https://img.shields.io/badge/Expo-SDK%2058-000020?style=for-the-badge&logo=expo&logoColor=white">
+  <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white">
+  <img alt="Self-hosted" src="https://img.shields.io/badge/status-self--hosted-6366f1?style=for-the-badge">
 </p>
 
-[**Features**](#-features) · [**How it works**](#-how-it-works) · [**Screenshots**](#-screenshots) · [**Quick start**](#-quick-start) · [**Setup guide**](docs/SETUP.md)
+<p>
+  <a href="#-quick-start"><img alt="Quick start" src="https://img.shields.io/badge/%F0%9F%9A%80%20Quick%20start-7c3aed?style=flat-square"></a>
+  <a href="docs/SETUP.md"><img alt="Setup guide" src="https://img.shields.io/badge/%F0%9F%93%96%20Setup%20guide-2563eb?style=flat-square"></a>
+  <a href="https://github.com/arnelkovacevic/arnox-ai-mobile-native/issues"><img alt="Report an issue" src="https://img.shields.io/badge/%F0%9F%90%9B%20Report%20an%20issue-0f766e?style=flat-square"></a>
+</p>
+
+<img src="docs/media/flow.svg" alt="Animated diagram: the mobile app sends requests over Tailscale to the server, which forwards them to a local Ollama model" width="860">
 
 </div>
 
@@ -39,22 +43,22 @@ Group conversations into projects, move them between projects, and keep them in 
 ### 🎙️ Voice input
 Record a message and let the server transcribe it with whisper.cpp.
 
-### 🖼️ Images and files
+### 📎 Images and files
 Attach photos and documents to a conversation. Attachments are stored locally and removed with their conversation.
 
 </td>
 <td width="50%" valign="top">
 
-### 📬 Gmail and calendar (optional)
+### 📧 Gmail and 📅 calendar (optional)
 Connect Gmail with OAuth. Tokens are encrypted on the server.
 
 ### 📊 System monitor
-See memory, CPU, disk and uptime of the machine that runs your models.
+Memory, CPU, disk and uptime of the machine that runs your models.
 
 ### 🗄️ Archive
 Browse past conversations and attachments, and see how much storage each user uses.
 
-### 🔐 Private by design
+### 🔒 Private by design
 Per-user accounts, bearer-token API, rate limiting, and a server that only talks to Ollama on loopback.
 
 </td>
@@ -82,27 +86,15 @@ flowchart LR
 
 ---
 
-## 📸 Screenshots
-
-> Screenshots and a short demo GIF are coming soon.
-
-<!-- When the images are added, replace this block with a table like:
-| Chat | Projects | Voice | System |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/media/chat.png" width="200"> | <img src="docs/media/projects.png" width="200"> | <img src="docs/media/voice.png" width="200"> | <img src="docs/media/system.png" width="200"> |
--->
-
----
-
 ## ⚡ Quick start
 
 ```sh
 npm run setup:hooks                # install the personal-data pre-commit hook (repo root)
 
 cd server
-cp .env.example .env               # fill in the values, see docs/SETUP.md
+cp .env.example .env               # fill in the values, see the table below
 npm install
-npm run user:create                # first account becomes admin
+npm run user:create                # the first account becomes admin
 npm run dev                        # start the server
 
 cd ../app
@@ -111,6 +103,30 @@ npx expo start                     # open in Expo Go or a development build
 ```
 
 📖 Full walkthrough: **[docs/SETUP.md](docs/SETUP.md)**
+
+### ⚙️ Server configuration
+
+| Variable | Required | What it does |
+|---|:---:|---|
+| `SERVER_TOKEN` | ✅ | Bearer token for the app. At least 32 characters. |
+| `HOST` | ➖ | Listen address. Default `127.0.0.1`. Set your private network address to reach it from the phone. |
+| `PORT` | ➖ | Port. Default `8787`. |
+| `PUBLIC_SERVER_URL` | ➖ | Address encoded in the pairing QR code. |
+| `OWNER_EMAIL` | ➖ | Owner account. Cannot be deleted from the command line. |
+| `CREDENTIALS_MASTER_KEY` | 🔌 | Encrypts Gmail tokens. Needed only for the Gmail connector. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 🔌 | OAuth client for the Gmail connector. |
+| `VOICE_WHISPER_BIN` / `VOICE_MODEL_PATH` | 🔌 | whisper.cpp binary and model file for voice input. |
+| `CORS_ORIGINS` | ➖ | Allowed web origins. Empty by default. |
+
+✅ required · ➖ optional · 🔌 only for a specific feature
+
+---
+
+## 🙋 Who is this for
+
+- People who want an AI assistant without sending their conversations to a cloud provider.
+- Developers who run models with Ollama and want a phone client for them.
+- Anyone who wants a self-hosted, auditable starting point for a mobile AI app.
 
 ---
 
@@ -124,6 +140,18 @@ npx expo start                     # open in Expo Go or a development build
 
 ---
 
+## 📸 Screenshots
+
+> Screenshots are coming soon.
+
+<!-- When the images are added, replace this block with a table like:
+| Chat | Projects | Voice | System |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/media/chat.png" width="200"> | <img src="docs/media/projects.png" width="200"> | <img src="docs/media/voice.png" width="200"> | <img src="docs/media/system.png" width="200"> |
+-->
+
+---
+
 ## 🛡️ Privacy and repository hygiene
 
 - Conversations never leave your machine. The server reaches Ollama only on `127.0.0.1`.
@@ -132,12 +160,21 @@ npx expo start                     # open in Expo Go or a development build
 
 ---
 
-## 🧪 Development
+## 🗺️ Roadmap
 
-```sh
-cd server && npm run check             # type check and server tests
-cd app && npx tsc --noEmit && npx jest # type check and app tests
-```
+- [ ] Screenshot gallery and a short demo video
+- [ ] Release build for iOS
+- [ ] Documentation in more languages
+
+---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. Before opening a pull request:
+
+1. Run `npm run setup:hooks` in the repo root.
+2. Make sure `cd server && npm run check` and `cd app && npx tsc --noEmit && npx jest` pass.
+3. Keep personal data (addresses, e-mails, local paths) out of commits. The hook will stop you if you add some.
 
 ---
 

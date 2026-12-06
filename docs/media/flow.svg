@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-labelledby="t d">
+  <title id="t">ArnoxAI-Mob request flow</title>
+  <desc id="d">The mobile app sends a request over Tailscale to the server, which forwards it to a local Ollama model. The server and the model stay on your machine.</desc>
+  <defs>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0b1a"/>
+      <stop offset="1" stop-color="#11113a"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="260" rx="18" fill="url(#bg)"/>
+
+  <!-- boxes -->
+  <g font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" text-anchor="middle">
+    <rect x="30" y="80" width="180" height="90" rx="16" fill="#161634" stroke="url(#edge)" stroke-width="2"/>
+    <text x="120" y="118" fill="#ffffff" font-size="18" font-weight="700">📱 Mobile app</text>
+    <text x="120" y="142" fill="#a5b4fc" font-size="13">Expo · React Native</text>
+
+    <rect x="280" y="80" width="180" height="90" rx="16" fill="#161634" stroke="url(#edge)" stroke-width="2"/>
+    <text x="370" y="118" fill="#ffffff" font-size="18" font-weight="700">🔒 Tailscale</text>
+    <text x="370" y="142" fill="#a5b4fc" font-size="13">private network</text>
+
+    <rect x="530" y="80" width="180" height="90" rx="16" fill="#161634" stroke="url(#edge)" stroke-width="2"/>
+    <text x="620" y="118" fill="#ffffff" font-size="18" font-weight="700">🖥️ Server</text>
+    <text x="620" y="142" fill="#a5b4fc" font-size="13">Node.js 22 · your machine</text>
+
+    <rect x="750" y="80" width="180" height="90" rx="16" fill="#161634" stroke="url(#edge)" stroke-width="2"/>
+    <text x="840" y="118" fill="#ffffff" font-size="18" font-weight="700">🦙 Ollama</text>
+    <text x="840" y="142" fill="#a5b4fc" font-size="13">local model</text>
+  </g>
+
+  <!-- connectors -->
+  <g fill="none" stroke="#6366f1" stroke-width="2" stroke-dasharray="6 6" opacity="0.8">
+    <path id="p1" d="M210,125 L280,125"/>
+    <path id="p2" d="M460,125 L530,125"/>
+    <path id="p3" d="M710,125 L750,125"/>
+  </g>
+
+  <!-- moving packets -->
+  <g>
+    <circle r="5" fill="#c4b5fd">
+      <animateMotion dur="2.4s" repeatCount="indefinite" path="M210,125 L280,125"/>
+    </circle>
+    <circle r="5" fill="#93c5fd">
+      <animateMotion dur="2.4s" begin="0.8s" repeatCount="indefinite" path="M460,125 L530,125"/>
+    </circle>
+    <circle r="5" fill="#67e8f9">
+      <animateMotion dur="2.4s" begin="1.6s" repeatCount="indefinite" path="M710,125 L750,125"/>
+    </circle>
+  </g>
+
+  <!-- stays local bracket -->
+  <g fill="none" stroke="#34d399" stroke-width="2">
+    <path d="M520,200 L520,208 L940,208 L940,200"/>
+  </g>
+  <text x="730" y="232" fill="#6ee7b7" font-size="14" text-anchor="middle" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">stays on your machine</text>
+
+  <!-- labels on connectors -->
+  <text x="245" y="110" fill="#a5b4fc" font-size="11" text-anchor="middle" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">HTTP + token</text>
+  <text x="495" y="110" fill="#a5b4fc" font-size="11" text-anchor="middle" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">127.0.0.1</text>
+</svg>
