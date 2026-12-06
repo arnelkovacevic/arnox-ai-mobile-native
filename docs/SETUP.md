@@ -1,34 +1,64 @@
 # Setup guide: self-hosting ArnoxAI-Mob
 
 This guide runs the server on your own computer and connects the mobile app to it.
-Traffic goes over a private network (Tailscale recommended), and the model runs
-locally through Ollama.
+Traffic goes over a private network (Tailscale), and the model runs locally through Ollama.
 
-Replace the example values in this guide with your own:
+## ⚠️ Platform support
 
-- `203.0.113.10`: the address of your server on the private network
-- `you@example.com`: an account e-mail
-- `example-host`: your machine name
+**Everything in this project has been tested on macOS only.** Windows and Linux have not been tested.
 
-## 1. Prerequisites
+| Part | macOS | Windows | Linux |
+|---|:---:|:---:|:---:|
+| Server (`server/`) | ✅ tested | ❌ not tested | ❌ not tested |
+| Mobile app, development with Expo Go (`app/`) | ✅ tested | ❌ not tested | ❌ not tested |
+| Android APK build with EAS | ✅ tested | ❌ not tested | ❌ not tested |
+| iOS | ❌ not tested | ❌ not tested | — |
 
-| Item | Why | Check |
+Some features use macOS-only tools, so they will not work on other systems without changes:
+
+- **System monitor** uses `vm_stat`, `sysctl`, `sw_vers` and `/System/Volumes/Data`.
+- **Voice input** converts recordings with `afconvert`, which exists only on macOS.
+
+Chat and the rest of the server are not tested on other systems either.
+
+The steps below assume a Mac for the server.
+
+## 1. What you need
+
+| Item | Why | How to check |
 |---|---|---|
-| Node.js 22+ | Server runtime (`node:sqlite`) | `node -v` |
-| Ollama | Runs the chat models | `ollama list` |
-| Tailscale (recommended) | Private access from your phone | `tailscale ip -4` |
-| whisper.cpp (optional) | Voice input | `whisper-cli --help` |
-| Expo Go or an EAS account | Running or building the app | — |
+| A Mac with macOS | Server and development (tested platform) | — |
+| Node.js 22 or newer | Runs the server | `node -v` |
+| Ollama | Runs the chat models on your Mac | `ollama list` |
+| Tailscale | Private network between your Mac and your phone | `tailscale ip -4` |
+| Expo Go on your phone | Opens the app during development | App Store / Google Play |
 
-Pull at least one chat model, for example:
+Install Node.js from [nodejs.org](https://nodejs.org) (version 22 or newer), Ollama from
+[ollama.com](https://ollama.com), and Tailscale from [tailscale.com](https://tailscale.com).
+Sign in to Tailscale on the Mac and on the phone with the same account.
+
+Download at least one model. Any model from the [Ollama library](https://ollama.com/library) works, for example:
 
 ```sh
-ollama pull <model-name>
+ollama pull gemma3
 ```
 
-Ollama must listen on the loopback address. The server refuses any other Ollama host.
+Ollama runs on your Mac and listens on `127.0.0.1:11434`. The server talks only to that address.
 
-## 2. Configure the server
+## 2. Get the code
+
+Open Terminal and run:
+
+```sh
+git clone https://github.com/arnelkovacevic/arnox-ai-mobile-native.git
+cd arnox-ai-mobile-native
+npm run setup:hooks
+```
+
+`npm run setup:hooks` installs a small check that stops commits containing personal data.
+You can skip it if you only run the app, but it is recommended for anyone who changes the code.
+
+## 3. Configure the server
 
 ```sh
 cd server
@@ -36,104 +66,148 @@ cp .env.example .env
 npm install
 ```
 
-Edit `server/.env`. The file is ignored by git and must stay private.
-
-| Variable | Required | Value |
-|---|---|---|
-| `SERVER_TOKEN` | yes | At least 32 characters. Generate with `openssl rand -hex 32`. |
-| `HOST` | no | Default `127.0.0.1`. Set it to your Tailscale address (for example `203.0.113.10`) so the phone can reach the server. |
-| `PORT` | no | Default `8787`. |
-| `PUBLIC_SERVER_URL` | no | Address shown in the pairing QR code, for example `http://203.0.113.10:8787`. |
-| `OWNER_EMAIL` | recommended | The owner account. This account cannot be deleted from the command line. Leave empty to refuse all account deletion. |
-| `CREDENTIALS_MASTER_KEY` | for Gmail | Base64 of 32 bytes. Generate with `openssl rand -base64 32`. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | for Gmail | OAuth client from your Google Cloud project. |
-| `CORS_ORIGINS` | no | Empty by default. Only needed for a web client. |
-| `DB_PATH`, `ATTACHMENTS_DB` | no | Database locations. Default: files under `server/data/`. |
-| `VOICE_WHISPER_BIN`, `VOICE_MODEL_PATH` | for voice | Path to `whisper-cli` and to a ggml model file. |
-
-Do not paste the values of these variables into issues, chats or commits.
-
-## 3. Create an account and start the server
+Create a secret token for the app and copy the output:
 
 ```sh
-npm run user:create            # the first account becomes the admin
-npm run dev                    # development mode
-# or
-npm run build && npm start     # compiled build
+openssl rand -hex 32
 ```
 
-Check the server locally:
+Open `server/.env` in any text editor and fill in these values:
+
+| Variable | What to put there |
+|---|---|
+| `SERVER_TOKEN` | The token you just generated (at least 32 characters). |
+| `HOST` | Your Mac's Tailscale address, from `tailscale ip -4` (for example `203.0.113.10`). Leave it at `127.0.0.1` if you only test on the Mac itself. |
+| `OWNER_EMAIL` | The e-mail address of your own account. It cannot be deleted from the command line. |
+
+Optional values:
+
+| Variable | When you need it |
+|---|---|
+| `PUBLIC_SERVER_URL` | To show a pairing QR code in the app, for example `http://203.0.113.10:8787`. |
+| `CREDENTIALS_MASTER_KEY` | Only for Gmail. Generate it with `openssl rand -base64 32`. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for Gmail. Create them in Google Cloud Console. |
+| `VOICE_WHISPER_BIN`, `VOICE_MODEL_PATH` | Only for voice input (see section 6). |
+
+Keep `server/.env` private. It is ignored by git, so it will not be uploaded. Do not paste its
+values into chats, issues or commits.
+
+## 4. Create your account (Terminal)
+
+The app has no sign-up screen. The first account is created in Terminal, in the `server` folder:
 
 ```sh
-curl -H "Authorization: Bearer $SERVER_TOKEN" http://127.0.0.1:8787/health
+npm run user:create
 ```
 
-A response with status 200 means the server is running. To list accounts, run
-`npm run user:list`.
+Enter your e-mail address and a password when asked. This first account becomes the **admin**.
+Admins can create more accounts later in the app (Settings → Users).
 
-## 4. Voice input (optional)
+To see the accounts that exist, run `npm run user:list`.
 
-1. Install whisper.cpp and build `whisper-cli`.
-2. Download a ggml model file (for example `ggml-small.bin`) and set
-   `VOICE_MODEL_PATH` to its location.
-3. On macOS the server converts recordings with the built-in `afconvert` tool.
-   Set `VOICE_CONVERTER_BIN` if you use another converter.
-
-## 5. Gmail and calendar connectors (optional)
-
-1. Create an OAuth client in Google Cloud Console and add its ID and secret to `.env`.
-2. Set `CREDENTIALS_MASTER_KEY`. Without it the Gmail connection stays disabled and the rest of the server works.
-3. Connect the account with `npm run gmail:connect` and follow the prompts.
-
-## 6. Set up the mobile app
+## 5. Start the server
 
 ```sh
-cd app
+npm run dev
+```
+
+Leave this Terminal window open while you use the app. The server stops when you close it.
+
+To check that it works, open a second Terminal window and run:
+
+```sh
+curl -H "Authorization: Bearer <your SERVER_TOKEN>" http://127.0.0.1:8787/health
+```
+
+Replace `<your SERVER_TOKEN>` with the token from `server/.env`. A response with status `200`
+means the server is running.
+
+## 6. Set up the phone app
+
+On your Mac, in a new Terminal window:
+
+```sh
+cd arnox-ai-mobile-native/app
 npm install
 npx expo start
 ```
 
-Open the project in Expo Go on the same Tailscale network, or build a development
-client. In the app, enter the server address (for example `http://203.0.113.10:8787`)
-and the token from `server/.env`, or scan the pairing QR code when
-`PUBLIC_SERVER_URL` is set.
+A QR code appears in Terminal. On your phone:
 
-### EAS builds (optional)
+1. Make sure Tailscale is connected (the same account as on the Mac).
+2. Open **Expo Go** and scan the QR code.
 
-The EAS owner and project ID are not stored in the repository. Set them in your
-shell or in `app/.env` before building:
+If Expo Go cannot connect, stop `npx expo start` and start it with your Mac's Tailscale address:
 
 ```sh
-export EXPO_OWNER=<your-expo-username>
-export EAS_PROJECT_ID=<your-eas-project-id>
-npx eas-cli build --platform android --profile preview   # Android APK
+REACT_NATIVE_PACKAGER_HOSTNAME=<your Tailscale address> npx expo start
 ```
 
-`app/app.config.js` reads these variables. Without them, the placeholder values
-in `app/app.json` are used and the build fails, which is intended.
+## 7. Connect the app to the server
 
-## 7. Contributing: personal data guard
+In the app: **Settings → Server and model**.
 
-Run this once in the repository root after cloning:
+1. **Server address:** enter `http://<your Tailscale address>:8787`, for example `http://203.0.113.10:8787`.
+2. **Token:** enter the `SERVER_TOKEN` from `server/.env`.
+3. Tap **Test connection**. You should see a success message.
+4. Tap **Save**.
+
+If you set `PUBLIC_SERVER_URL` on the server, you can scan the pairing QR code instead.
+
+## 8. Sign in
+
+Enter the e-mail and password you created in section 4. After that, pick a model and send your first message.
+
+If no models appear, check that Ollama is running and that you pulled a model (section 1).
+
+## 9. Optional features
+
+**Voice input (macOS):**
+
+1. Install whisper.cpp and build `whisper-cli`.
+2. Download a ggml model file, for example `ggml-small.bin`.
+3. In `server/.env`, set `VOICE_WHISPER_BIN` to the `whisper-cli` path and `VOICE_MODEL_PATH` to the model file.
+4. The server converts recordings with the built-in `afconvert` tool. Only macOS has it.
+
+**Gmail and calendar:**
+
+1. Create an OAuth client in Google Cloud Console and put its ID and secret in `server/.env`.
+2. Set `CREDENTIALS_MASTER_KEY`. Without it, Gmail stays disabled and the rest works.
+3. Connect your account with `npm run gmail:connect` and follow the prompts.
+
+## 10. Build an Android APK (optional)
+
+Building uses [EAS](https://expo.dev) and requires an Expo account. The owner and project ID are
+not stored in the repository. Set them before building:
 
 ```sh
-npm run setup:hooks
+export EXPO_OWNER=<your Expo username>
+export EAS_PROJECT_ID=<your EAS project ID>
+cd app
+npx eas-cli build --platform android --profile preview
 ```
 
-The pre-commit hook runs `scripts/check-personal-data.sh --staged`. It blocks
-commits that contain private addresses, personal e-mail addresses or local file
-paths. To check the whole working tree at any time, run:
+`app/app.config.js` reads these two values. Without them, the placeholder values in `app/app.json`
+are used, and the build will not succeed until you set them.
+
+## Troubleshooting
+
+| Problem | What to check |
+|---|---|
+| Server stops with a `SERVER_TOKEN` error | The token must be at least 32 characters. Generate a new one with `openssl rand -hex 32`. |
+| Phone cannot reach the server | `HOST` must be your Tailscale address, not `127.0.0.1`. Tailscale must be connected on both devices. |
+| Expo Go cannot load the app | Use `REACT_NATIVE_PACKAGER_HOSTNAME=<Tailscale address> npx expo start` (section 6). |
+| No models in the app | Ollama must be running, and at least one model must be pulled (`ollama list`). |
+| Login fails | Use the e-mail and password from `npm run user:create`. Check the account with `npm run user:list`. |
+| Voice fails | Check `VOICE_WHISPER_BIN` and `VOICE_MODEL_PATH`. Voice works on macOS only. |
+| Account deletion refused | `OWNER_EMAIL` is not set, or the account is the owner account. |
+
+## Contributing: personal data guard
+
+After cloning, run `npm run setup:hooks` once. The pre-commit hook runs
+`scripts/check-personal-data.sh --staged`, which blocks commits with private addresses,
+personal e-mail addresses or local file paths. To check the whole working tree at any time:
 
 ```sh
 npm run check:personal-data
 ```
-
-## Troubleshooting
-
-| Symptom | Likely cause |
-|---|---|
-| Server exits: `SERVER_TOKEN` error | Token is shorter than 32 characters. |
-| Phone cannot connect | `HOST` is still `127.0.0.1`, or the phone is not on the same private network. |
-| Chat shows no models | Ollama is not running on `127.0.0.1:11434`, or no model is pulled. |
-| Voice fails | `whisper-cli` or the model path is wrong, or the recording is larger than the limit. |
-| Account deletion refused | `OWNER_EMAIL` is not set, or the account is the owner account. |
