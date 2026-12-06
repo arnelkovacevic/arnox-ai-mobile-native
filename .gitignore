@@ -31,3 +31,14 @@ expo-env.d.ts
 *.keystore
 *.jks
 credentials.json
+
+# Lokalne bilješke i lični dokumenti (ostaju na disku, ne idu u repozitorij)
+CLAUDE.md
+commands.txt
+docs/*-izvjestaj.md
+docs/tailscale-uputstvo.md
+arnox-ai-full.png
+
+# Arhive i baze koje ne idu u repozitorij
+*.bundle
+*.tar
