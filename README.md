@@ -182,6 +182,7 @@ Issues and pull requests are welcome. Before opening a pull request:
 ## 📬 Contact
 
 - 🌐 Website: [arnox.dev](https://arnox.dev)
+- ✉️ E-mail: [arnel.kovacevic@icloud.com](mailto:arnel.kovacevic@icloud.com)
 
 ## 📄 License
 
