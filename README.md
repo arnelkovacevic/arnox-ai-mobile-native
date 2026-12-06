@@ -1,81 +1,146 @@
-# ArnoxAI-Mob
+<div align="center">
 
-A self-hosted AI chat app. A mobile client (Expo / React Native) talks to a small
-Node.js server that you run on your own machine. The server forwards chats to a
-local [Ollama](https://ollama.com) instance, so your conversations and models stay
-on hardware you control.
+# ✨ ArnoxAI-Mob
 
-## Features
+**Your own AI chat, running on your own machine.**
 
-- Chat with any model that Ollama serves locally, with image attachments.
-- Projects: group conversations and move them between projects; sync across devices.
-- Voice input: recordings are transcribed on the server with whisper.cpp.
-- Optional Gmail and calendar connectors (OAuth, credentials encrypted on the server).
-- System monitor for the host machine (memory, CPU, disk, uptime).
-- Local archive of conversations and attachments, with per-user accounts.
-- Android APK builds through EAS.
+A native mobile app that talks to a small server on your computer, which forwards every
+conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your hardware.
 
-## Architecture
+<p>
+  <img alt="Expo" src="https://img.shields.io/badge/Expo-SDK%2058-000020?style=for-the-badge&logo=expo&logoColor=white">
+  <img alt="React Native" src="https://img.shields.io/badge/React%20Native-61DAFB?style=for-the-badge&logo=react&logoColor=black">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white">
+  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-22+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white">
+  <img alt="Ollama" src="https://img.shields.io/badge/Ollama-local%20models-111111?style=for-the-badge&logo=ollama&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-local%20data-003B57?style=for-the-badge&logo=sqlite&logoColor=white">
+  <img alt="Tailscale" src="https://img.shields.io/badge/Tailscale-private%20network-000000?style=for-the-badge&logo=tailscale&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge">
+</p>
 
+[**Features**](#-features) · [**How it works**](#-how-it-works) · [**Screenshots**](#-screenshots) · [**Quick start**](#-quick-start) · [**Setup guide**](docs/SETUP.md)
+
+</div>
+
+---
+
+## 🚀 Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 💬 Chat with local models
+Stream answers from any model Ollama serves on your machine, with image attachments.
+
+### 🗂️ Projects
+Group conversations into projects, move them between projects, and keep them in sync across your devices.
+
+### 🎙️ Voice input
+Record a message and let the server transcribe it with whisper.cpp.
+
+### 🖼️ Images and files
+Attach photos and documents to a conversation. Attachments are stored locally and removed with their conversation.
+
+</td>
+<td width="50%" valign="top">
+
+### 📬 Gmail and calendar (optional)
+Connect Gmail with OAuth. Tokens are encrypted on the server.
+
+### 📊 System monitor
+See memory, CPU, disk and uptime of the machine that runs your models.
+
+### 🗄️ Archive
+Browse past conversations and attachments, and see how much storage each user uses.
+
+### 🔐 Private by design
+Per-user accounts, bearer-token API, rate limiting, and a server that only talks to Ollama on loopback.
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    A["📱 Mobile app<br/>Expo · React Native"] -- "HTTP over Tailscale<br/>bearer token" --> B["🖥️ Server<br/>Node.js 22"]
+    B -- "127.0.0.1 only" --> C["🦙 Ollama<br/>local models"]
+    B --> D["🗄️ SQLite<br/>accounts · history · projects"]
+    B -. optional .-> E["🎙️ whisper.cpp<br/>voice"]
+    B -. optional .-> F["📬 Gmail / Calendar<br/>OAuth"]
 ```
- mobile app (app/)  --HTTPS/HTTP, bearer token-->  server (server/)  --loopback-->  Ollama
-                                                        |
-                                                        +--> whisper.cpp (voice)
-```
 
-- `app/`: Expo SDK application (expo-router, SQLite for local data, offline-first sync).
-- `server/`: Node 22 HTTP server (`node:http`, `node:sqlite`). Accounts, sessions,
-  history, attachments and projects are stored in local SQLite databases under `server/data/`.
-- `scripts/`: repository tooling, including the personal-data guard.
+| Part | Folder | What it is |
+|---|---|---|
+| 📱 Mobile app | [`app/`](app) | Expo SDK app with expo-router, local SQLite cache and sync |
+| 🖥️ Server | [`server/`](server) | Node 22 HTTP server with accounts, sessions, history and attachments |
+| 🛠️ Tooling | [`scripts/`](scripts) | Personal-data guard and pre-commit hook |
 
-The server only talks to Ollama on `127.0.0.1`. Keep the server reachable only
-over a private network such as [Tailscale](https://tailscale.com).
+---
 
-## Requirements
+## 📸 Screenshots
 
-- Node.js 22 or newer
-- Ollama with at least one model pulled
-- For voice input (optional): whisper.cpp (`whisper-cli`) and a ggml model file
-- For the mobile app: Expo Go for development, or an EAS account for builds
+> Screenshots and a short demo GIF are coming soon.
 
-## Quick start
+<!-- When the images are added, replace this block with a table like:
+| Chat | Projects | Voice | System |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/media/chat.png" width="200"> | <img src="docs/media/projects.png" width="200"> | <img src="docs/media/voice.png" width="200"> | <img src="docs/media/system.png" width="200"> |
+-->
 
-See [docs/SETUP.md](docs/SETUP.md) for the full guide. In short:
+---
+
+## ⚡ Quick start
 
 ```sh
-npm run setup:hooks            # install the personal-data pre-commit hook (repo root)
+npm run setup:hooks                # install the personal-data pre-commit hook (repo root)
 
 cd server
-cp .env.example .env           # then fill in the values (see docs/SETUP.md)
+cp .env.example .env               # fill in the values, see docs/SETUP.md
 npm install
-npm run user:create            # create the first (admin) account
-npm run dev                    # start the server
+npm run user:create                # first account becomes admin
+npm run dev                        # start the server
 
 cd ../app
 npm install
-npx expo start                 # open in Expo Go or a development build
+npx expo start                     # open in Expo Go or a development build
 ```
 
-## Configuration
+📖 Full walkthrough: **[docs/SETUP.md](docs/SETUP.md)**
 
-Configuration lives in `server/.env` (never committed). The mobile app reads
-`EXPO_OWNER` and `EAS_PROJECT_ID` from the environment for EAS builds, see
-`app/app.config.js`.
+---
 
-## Development
+## 🧰 Stack
+
+| | | |
+|:---:|:---:|:---:|
+| ![Expo](https://img.shields.io/badge/-Expo-000020?logo=expo&logoColor=white) | ![React Native](https://img.shields.io/badge/-React%20Native-61DAFB?logo=react&logoColor=black) | ![Reanimated](https://img.shields.io/badge/-Reanimated-6C47FF) |
+| ![TypeScript](https://img.shields.io/badge/-TypeScript-3178C6?logo=typescript&logoColor=white) | ![Node.js](https://img.shields.io/badge/-Node.js-339933?logo=nodedotjs&logoColor=white) | ![SQLite](https://img.shields.io/badge/-SQLite-003B57?logo=sqlite&logoColor=white) |
+| ![Ollama](https://img.shields.io/badge/-Ollama-111111?logo=ollama&logoColor=white) | ![Tailscale](https://img.shields.io/badge/-Tailscale-000000?logo=tailscale&logoColor=white) | ![EAS](https://img.shields.io/badge/-EAS%20Build-4630EB?logo=expo&logoColor=white) |
+
+---
+
+## 🛡️ Privacy and repository hygiene
+
+- Conversations never leave your machine. The server reaches Ollama only on `127.0.0.1`.
+- Secrets live in `server/.env`, which is git-ignored.
+- A pre-commit hook (`scripts/check-personal-data.sh`) blocks commits that contain private network addresses, personal e-mail addresses or local file paths. Run `npm run setup:hooks` after cloning.
+
+---
+
+## 🧪 Development
 
 ```sh
-cd server && npm run check     # type check and server tests
-cd app && npx tsc --noEmit && npx jest
+cd server && npm run check             # type check and server tests
+cd app && npx tsc --noEmit && npx jest # type check and app tests
 ```
 
-## Privacy and repository hygiene
+---
 
-Before every commit, the pre-commit hook runs `scripts/check-personal-data.sh`
-in staged mode. It rejects private network addresses, personal e-mail
-addresses and local file paths. If gitleaks is installed, it also scans for
-secrets. Do not bypass the hook.
+## 📄 License
 
-## License
-
-MIT. See [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE). © 2026 Arnel Kovacevic.
