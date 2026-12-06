@@ -16,6 +16,8 @@ export interface ConversationPatch {
   enabledTools?: string[];
   webMode?: 'off' | 'auto' | 'always' | null;
   pinned?: boolean;
+  // Projekat razgovora (id projekta ili null). Vlasništvo projekta se provjerava u ruti.
+  projectId?: string | null;
 }
 
 export interface ConversationRow {
@@ -23,6 +25,7 @@ export interface ConversationRow {
   title: string | null;
   model: string | null;
   pinned: number;
+  project_id: string | null;
   updated_at: number;
 }
 
@@ -85,6 +88,10 @@ export class HistoryStore {
       sets.push('pinned = ?');
       values.push(patch.pinned ? 1 : 0);
     }
+    if (patch.projectId !== undefined) {
+      sets.push('project_id = ?');
+      values.push(patch.projectId);
+    }
     sets.push('updated_at = ?');
     values.push(now);
     this.db.prepare(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`).run(...values, conversationId, userId);
@@ -95,8 +102,8 @@ export class HistoryStore {
   listConversations(userId: number, limit: number, before?: number): ConversationRow[] {
     const safe = Math.min(Math.max(1, limit), MAX_LIST_LIMIT);
     const rows = before === undefined
-      ? this.db.prepare('SELECT id, title, model, pinned, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?').all(userId, safe)
-      : this.db.prepare('SELECT id, title, model, pinned, updated_at FROM conversations WHERE user_id = ? AND updated_at < ? ORDER BY updated_at DESC LIMIT ?').all(userId, before, safe);
+      ? this.db.prepare('SELECT id, title, model, pinned, project_id, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?').all(userId, safe)
+      : this.db.prepare('SELECT id, title, model, pinned, project_id, updated_at FROM conversations WHERE user_id = ? AND updated_at < ? ORDER BY updated_at DESC LIMIT ?').all(userId, before, safe);
     return rows as unknown as ConversationRow[];
   }
 
@@ -243,7 +250,7 @@ export class HistoryStore {
   changes(userId: number, since: number, limit: number): { upserted: ConversationRow[]; deleted: string[]; next: number | null } {
     const safe = Math.min(Math.max(1, limit), MAX_LIST_LIMIT);
     const up = this.db
-      .prepare('SELECT id, title, model, pinned, updated_at FROM conversations WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC LIMIT ?')
+      .prepare('SELECT id, title, model, pinned, project_id, updated_at FROM conversations WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC LIMIT ?')
       .all(userId, since, safe + 1) as unknown as ConversationRow[];
     const del = this.db
       .prepare('SELECT id, deleted_at AS ts FROM deleted_conversations WHERE user_id = ? AND deleted_at > ? ORDER BY deleted_at ASC LIMIT ?')

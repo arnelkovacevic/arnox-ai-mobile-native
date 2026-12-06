@@ -1,7 +1,7 @@
 // Sidebar u stilu screenshota: brend i pretraga, navigacija (Nuova chat, Hub modela, Progetti,
 // Libreria, Immagini, Addestra, Altro), lista razgovora po datumu i dugme za postavke dole.
 // Stavke koje još nisu aktivne otvaraju poruku "Uskoro" (frontend je pripremljen).
-import { useCallback, useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
 import { Image, Keyboard, Pressable, SectionList, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,12 +13,15 @@ import { type ListedConversation } from '@/db/conversations';
 import { groupConversations, type SectionKey } from '@/chat/grouping';
 import { Layout, Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n, type TKey } from '@/i18n';
-import { useToast } from '@/components/overlays';
+import { useCallWithToast, useToast } from '@/components/overlays';
 import { useAppDrawer, useAppDrawerOpen } from '@/components/app-drawer';
 import { useTheme } from '@/theme/theme';
 import { useProfile } from '@/profile/use-profile';
 import { useConversations } from '@/chat/use-conversations';
 import { useChatActions } from '@/chat/use-chat-actions';
+import { setConversationProject } from '@/db/projects';
+import { useOwner, useProjects } from '@/projects/use-projects';
+import { notifyConversationsChanged } from '@/chat/conversationsStore';
 import { profileInitials } from '@/profile/initials';
 
 
@@ -27,7 +30,7 @@ const brandMark = require('@/assets/images/logo.png');
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
 // Visina kartice izbornika (četiri reda po 52 pt plus razmak), za pozicioniranje uz red.
-const MENU_HEIGHT = 4 * 52 + 12;
+const MENU_HEIGHT = 5 * 52 + 12;
 
 const SECTION_TITLE: Record<SectionKey, TKey> = {
   pinned: 'sectionPinned',
@@ -53,6 +56,21 @@ export function DrawerContent() {
   const toast = useToast();
   // Preimenuj, prikvači i obriši: isto za bočni meni i za ekran projekta.
   const { onRename, onTogglePin, onDelete } = useChatActions();
+  const callSafe = useCallWithToast();
+  // Premještanje razgovora u projekat: lista projekata (ili "Bez projekta").
+  const [moveFor, setMoveFor] = useState<ListedConversation | null>(null);
+  const { owner } = useOwner();
+  const projectList = useProjects(owner);
+  const moveTo = async (projectId: number | null) => {
+    const item = moveFor;
+    setMoveFor(null);
+    if (!item) return;
+    const ok = await callSafe(async () => {
+      await setConversationProject(db, item.id, projectId);
+      return true;
+    }, t('errorGeneric'));
+    if (ok === true) notifyConversationsChanged();
+  };
   const { colors, scheme } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -68,12 +86,12 @@ export function DrawerContent() {
   const [query, setQuery] = useState('');
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Dodir van polja za pretragu (stavke, lista, donji red) zatvara pretragu i briše upit.
-  const closeSearch = useCallback(() => {
+  const closeSearch = () => {
     if (!searchOpen) return;
     setSearchOpen(false);
     setQuery('');
     Keyboard.dismiss();
-  }, [searchOpen]);
+  };
   // Lista se osvježava odmah pri svakoj promjeni razgovora (vidi conversationsStore).
   const items = useConversations(db, query);
 
@@ -120,6 +138,7 @@ export function DrawerContent() {
     ? [
         { key: 'pin', label: menu.item.pinned ? t('unpin') : t('pin'), iconNode: <PinIcon size={22} color={colors.text} filled={menu.item.pinned} />, onPress: () => runMenu(onTogglePin) },
         { key: 'rename', label: t('rename'), icon: 'pencil-outline', onPress: () => runMenu(onRename) },
+        { key: 'move', label: t('moveToProject'), icon: 'folder-outline', onPress: () => runMenu(setMoveFor) },
         { key: 'delete', label: t('delete'), icon: 'trash-outline', danger: true, onPress: () => runMenu(onDelete) },
         { key: 'cancel', label: t('cancel'), icon: 'close-outline' },
       ]
@@ -255,6 +274,7 @@ export function DrawerContent() {
 
       {menu ? (
         <View style={[styles.menuLayer, { width: winWidth, height: winHeight }]}>
+          <BlurView intensity={18} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} pointerEvents="none" />
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenu(null)} accessibilityLabel={t('cancel')} />
           <View style={[styles.menuCard, { top: menu.top, width: menuWidth }]}>
             <BlurView intensity={60} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
@@ -265,6 +285,28 @@ export function DrawerContent() {
                 onPress={mi.onPress ?? (() => setMenu(null))}>
                 {mi.iconNode ?? <Ionicons name={mi.icon ?? 'ellipse-outline'} size={22} color={mi.danger ? colors.danger : colors.text} />}
                 <Text style={[styles.menuText, mi.danger && { color: colors.danger }]}>{mi.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {moveFor ? (
+        <View style={[styles.menuLayer, { width: winWidth, height: winHeight }]}>
+          <BlurView intensity={18} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMoveFor(null)} accessibilityLabel={t('cancel')} />
+          <View style={[styles.menuCard, { top: top + 90, width: menuWidth }]}>
+            <BlurView intensity={60} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+            <Text style={styles.moveTitle}>{t('moveToProject')}</Text>
+            <Pressable style={styles.menuRow} onPress={() => void moveTo(null)}>
+              <Ionicons name="close-circle-outline" size={22} color={colors.text} />
+              <Text style={styles.menuText}>{t('moveNoProject')}</Text>
+            </Pressable>
+            {projectList.length === 0 ? <Text style={styles.moveEmpty}>{t('moveEmpty')}</Text> : null}
+            {projectList.map((p) => (
+              <Pressable key={p.id} style={styles.menuRow} onPress={() => void moveTo(p.id)}>
+                <Ionicons name="folder-outline" size={22} color={colors.text} />
+                <Text style={styles.menuText} numberOfLines={1}>{p.name}</Text>
               </Pressable>
             ))}
           </View>
@@ -299,6 +341,19 @@ function makeStyles(c: Palette) {
       gap: 14,
       paddingHorizontal: 18,
       height: 52,
+    },
+    moveTitle: {
+      fontSize: 13,
+      color: c.textSecondary,
+      paddingHorizontal: 18,
+      paddingTop: 12,
+      paddingBottom: 6,
+    },
+    moveEmpty: {
+      fontSize: 13,
+      color: c.textSecondary,
+      paddingHorizontal: 18,
+      paddingVertical: 8,
     },
     menuCancel: {
       borderTopWidth: StyleSheet.hairlineWidth,

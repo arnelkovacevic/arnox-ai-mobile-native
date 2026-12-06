@@ -74,9 +74,10 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
       {/* Korišteni alati: red iznad odgovora, klik otvara detalje. */}
       <ToolUsedRows tools={message.tools ?? []} />
       {message.reasoning ? <ThinkingBlock text={message.reasoning} live={false} /> : null}
-      <Pressable onPress={() => onDetails?.(message)} disabled={!message.meta}>
+      {/* Tekst: bez dodira (dugo držanje služi za označavanje). Detalji se otvaraju preko tok/s oznake. */}
+      <View>
         <Markdown text={message.content} />
-      </Pressable>
+      </View>
       {/* Istek vremena ili greška: obavještenje i pokušaj ponovo (djelimičan tekst ostaje iznad). */}
       {notice ? (
         <View style={styles.notice}>

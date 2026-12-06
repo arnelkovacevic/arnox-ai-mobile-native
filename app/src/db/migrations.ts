@@ -315,6 +315,20 @@ CREATE INDEX idx_conversations_project ON conversations (project_id);
 ALTER TABLE attachments ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
 `,
   },
+  {
+    // Sinhronizacija projekata sa serverom: UUID na serveru, oznaka za slanje (dirty) i brisanje (deleted).
+    // Veza razgovora sa projektom: UUID projekta na serveru i oznaka da treba poslati promjenu.
+    version: 19,
+    sql: `
+ALTER TABLE projects ADD COLUMN remote_id TEXT;
+ALTER TABLE projects ADD COLUMN dirty INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE projects ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX idx_projects_remote ON projects (remote_id);
+ALTER TABLE conversations ADD COLUMN project_uuid TEXT;
+ALTER TABLE conversations ADD COLUMN project_dirty INTEGER NOT NULL DEFAULT 0;
+UPDATE conversations SET project_dirty = 1 WHERE project_id IS NOT NULL;
+`,
+  },
 ];
 
 export const LATEST_DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

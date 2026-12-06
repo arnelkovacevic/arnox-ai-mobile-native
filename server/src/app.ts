@@ -58,6 +58,7 @@ import { HISTORY_TOKEN_BUDGET } from './config.js';
 import { extractTextCalls } from './tools/text-calls.js';
 import { existsSync } from 'node:fs';
 import { createSystemSampler, type Sampler } from './system/stats.js';
+import { ProjectsStore } from './projects/store.js';
 
 export interface AppDeps {
   config: ServerConfig;
@@ -312,6 +313,11 @@ function parseConversationPatch(body: unknown): ConversationPatch | null {
   if (b.pinned !== undefined) {
     if (typeof b.pinned !== 'boolean') return null;
     patch.pinned = b.pinned;
+  }
+  if (b.project_id !== undefined) {
+    if (b.project_id === null) patch.projectId = null;
+    else if (typeof b.project_id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(b.project_id)) patch.projectId = b.project_id;
+    else return null;
   }
   return patch;
 }
@@ -1260,7 +1266,60 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     }
     const patch = parseConversationPatch(parsed);
     if (!patch) return reply(res, 400, { error: 'invalid_request' }, cors);
+    // Razgovor se može vezati samo za projekat istog računa.
+    if (typeof patch.projectId === 'string' && deps.accounts && !new ProjectsStore(deps.accounts.database()).owns(user.id, patch.projectId)) {
+      return reply(res, 400, { error: 'project_not_found' }, cors);
+    }
     if (!hist.updateConversation(user.id, id, patch, Date.now())) return reply(res, 404, { error: 'not_found' }, cors);
+    return reply(res, 200, { ok: true }, cors);
+  }
+
+  // Projekti na serveru: lista, izmjena naziva i uputa, brisanje (razgovori ostaju bez projekta).
+  async function handleProjects(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser, method: string, path: string): Promise<number> {
+    if (!deps.accounts) {
+      req.resume();
+      return reply(res, 503, { error: 'accounts_disabled' }, cors);
+    }
+    const projects = new ProjectsStore(deps.accounts.database());
+    const idMatch = /^\/projects\/([A-Za-z0-9-]{8,64})$/.exec(path);
+    if (path === '/projects') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        req.resume();
+        return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD', ...cors });
+      }
+      req.resume();
+      const list = projects.list(user.id).map((p) => ({ id: p.id, name: p.name, instructions: p.instructions, updatedAt: p.updated_at }));
+      return reply(res, 200, { projects: list }, cors);
+    }
+    if (!idMatch) {
+      req.resume();
+      return reply(res, 404, { error: 'not_found' }, cors);
+    }
+    const projectId = idMatch[1];
+    if (method === 'DELETE') {
+      req.resume();
+      if (!projects.remove(user.id, projectId)) return reply(res, 404, { error: 'not_found' }, cors);
+      res.writeHead(204, { ...SECURITY_HEADERS, ...cors });
+      res.end();
+      return 204;
+    }
+    if (method !== 'PUT') {
+      req.resume();
+      return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'PUT, DELETE', ...cors });
+    }
+    let raw: string;
+    try {
+      raw = await readBody(req, config.maxBodyBytes);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const body = parseJsonOrNull(raw) as { name?: unknown; instructions?: unknown } | null;
+    if (!body || typeof body !== 'object' || typeof body.name !== 'string' || body.name.trim() === '' || body.name.length > 200) {
+      return reply(res, 400, { error: 'invalid_request' }, cors);
+    }
+    const instructions = typeof body.instructions === 'string' ? body.instructions : '';
+    if (instructions.length > 8000) return reply(res, 400, { error: 'invalid_request' }, cors);
+    if (!projects.upsert(user.id, projectId, body.name, instructions, Date.now())) return reply(res, 404, { error: 'not_found' }, cors);
     return reply(res, 200, { ok: true }, cors);
   }
 
@@ -1751,6 +1810,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       // Stanje Maca (procesor, memorija, disk). Mjeri se na zahtjev; jeftino, bez sadržaja korisnika.
       const stats = await systemSampler.sample();
       return reply(res, 200, stats, cors);
+    }
+    if (path === '/projects' || path.startsWith('/projects/')) {
+      return handleProjects(req, res, cors, user as ResolvedUser, method, path);
     }
     if (path === '/system/details') {
       req.resume();

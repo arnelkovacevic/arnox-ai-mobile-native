@@ -28,22 +28,22 @@ export async function createProject(db: DbQuery, owner: string | null, name: str
 
 export async function updateProject(db: DbQuery, id: number, name: string, instructions: string): Promise<void> {
   await db.runAsync(
-    'UPDATE projects SET name = ?, instructions = ?, updated_at = CAST((julianday(\'now\') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?',
+    'UPDATE projects SET name = ?, instructions = ?, dirty = 1, updated_at = CAST((julianday(\'now\') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?',
     cleanProjectName(name),
     instructions.trim(),
     id
   );
 }
 
-// Brisanje projekta: razgovori ostaju (veza se skida), poruke se ne diraju.
+// Brisanje projekta: razgovori ostaju (veza se skida). Red ostaje označen za brisanje na serveru.
 export async function deleteProject(db: DbQuery, id: number): Promise<void> {
-  await db.runAsync('UPDATE conversations SET project_id = NULL WHERE project_id = ?', id);
-  await db.runAsync('DELETE FROM projects WHERE id = ?', id);
+  await db.runAsync('UPDATE conversations SET project_id = NULL, project_uuid = NULL WHERE project_id = ?', id);
+  await db.runAsync('UPDATE projects SET deleted = 1, dirty = 1 WHERE id = ?', id);
 }
 
 export async function getProject(db: DbQuery, id: number): Promise<ProjectRow | null> {
   const rows = await db.getAllAsync<{ id: number; name: string; instructions: string; updated_at: number }>(
-    'SELECT id, name, instructions, updated_at FROM projects WHERE id = ?',
+    'SELECT id, name, instructions, updated_at FROM projects WHERE id = ? AND deleted = 0',
     id
   );
   const r = rows[0];
@@ -53,7 +53,7 @@ export async function getProject(db: DbQuery, id: number): Promise<ProjectRow | 
 // Projekti korisnika, najskoriji prvi.
 export async function listProjects(db: DbQuery, owner: string): Promise<ProjectRow[]> {
   const rows = await db.getAllAsync<{ id: number; name: string; instructions: string; updated_at: number }>(
-    'SELECT id, name, instructions, updated_at FROM projects WHERE owner_user_id = ? ORDER BY updated_at DESC, id DESC',
+    'SELECT id, name, instructions, updated_at FROM projects WHERE owner_user_id = ? AND deleted = 0 ORDER BY updated_at DESC, id DESC',
     owner
   );
   return rows.map((r) => ({ id: r.id, name: r.name, instructions: r.instructions, updatedAt: r.updated_at }));
@@ -61,7 +61,99 @@ export async function listProjects(db: DbQuery, owner: string): Promise<ProjectR
 
 // Veza razgovora i projekta (null: razgovor bez projekta).
 export async function setConversationProject(db: DbQuery, conversationId: number, projectId: number | null): Promise<void> {
-  await db.runAsync('UPDATE conversations SET project_id = ? WHERE id = ?', projectId, conversationId);
+  await db.runAsync('UPDATE conversations SET project_id = ?, project_dirty = 1 WHERE id = ?', projectId, conversationId);
+}
+
+// ---- Sinhronizacija sa serverom ----
+
+export interface ProjectForSync {
+  id: number;
+  remoteId: string | null;
+  name: string;
+  instructions: string;
+  deleted: boolean;
+}
+
+// Projekti čekaju slanje (nova ili izmijenjena imena, brisanje).
+export async function projectsToPush(db: DbQuery): Promise<ProjectForSync[]> {
+  const rows = await db.getAllAsync<{ id: number; remote_id: string | null; name: string; instructions: string; deleted: number }>(
+    'SELECT id, remote_id, name, instructions, deleted FROM projects WHERE dirty = 1'
+  );
+  return rows.map((r) => ({ id: r.id, remoteId: r.remote_id, name: r.name, instructions: r.instructions, deleted: r.deleted === 1 }));
+}
+
+export async function markProjectSynced(db: DbQuery, id: number, remoteId: string): Promise<void> {
+  await db.runAsync('UPDATE projects SET remote_id = ?, dirty = 0 WHERE id = ?', remoteId, id);
+}
+
+export async function removeProjectRow(db: DbQuery, id: number): Promise<void> {
+  await db.runAsync('DELETE FROM projects WHERE id = ?', id);
+}
+
+// Razgovori čija veza sa projektom čeka slanje: vraća UUID razgovora i UUID projekta (null ako nije u projektu).
+export async function conversationProjectsToPush(db: DbQuery): Promise<{ conversationId: number; projectRemoteId: string | null; projectLocalId: number | null }[]> {
+  const rows = await db.getAllAsync<{ id: number; project_id: number | null; remote_id: string | null; deleted: number | null }>(
+    `SELECT c.id, c.project_id, p.remote_id, p.deleted
+       FROM conversations c LEFT JOIN projects p ON p.id = c.project_id
+      WHERE c.project_dirty = 1`
+  );
+  return rows.map((r) => ({
+    conversationId: r.id,
+    projectRemoteId: r.deleted === 1 ? null : r.remote_id,
+    projectLocalId: r.project_id,
+  }));
+}
+
+export async function markConversationProjectSynced(db: DbQuery, conversationId: number, projectRemoteId: string | null): Promise<void> {
+  await db.runAsync('UPDATE conversations SET project_dirty = 0, project_uuid = ? WHERE id = ?', projectRemoteId, conversationId);
+}
+
+// Projekat sa servera: dodaje ili osvježava lokalni red. Lokalna izmjena koja čeka slanje pobjeđuje.
+export async function applyRemoteProject(db: DbQuery, owner: string, remoteId: string, name: string, instructions: string): Promise<void> {
+  const rows = await db.getAllAsync<{ id: number; dirty: number }>('SELECT id, dirty FROM projects WHERE remote_id = ?', remoteId);
+  if (rows[0]) {
+    if (rows[0].dirty === 1) return;
+    await db.runAsync('UPDATE projects SET name = ?, instructions = ? WHERE id = ?', name, instructions, rows[0].id);
+    return;
+  }
+  await db.runAsync(
+    'INSERT INTO projects (name, instructions, owner_user_id, remote_id, dirty) VALUES (?, ?, ?, ?, 0)',
+    name,
+    instructions,
+    owner,
+    remoteId
+  );
+}
+
+// Lokalni projekti koji su već sinhronizovani, a više nisu na serveru: brišu se lokalno.
+export async function removeMissingRemoteProjects(db: DbQuery, owner: string, remoteIds: string[]): Promise<void> {
+  const rows = await db.getAllAsync<{ id: number; remote_id: string }>(
+    'SELECT id, remote_id FROM projects WHERE owner_user_id = ? AND remote_id IS NOT NULL AND dirty = 0',
+    owner
+  );
+  const keep = new Set(remoteIds);
+  for (const r of rows) {
+    if (keep.has(r.remote_id)) continue;
+    await db.runAsync('UPDATE conversations SET project_id = NULL, project_uuid = NULL WHERE project_id = ?', r.id);
+    await db.runAsync('DELETE FROM projects WHERE id = ?', r.id);
+  }
+}
+
+// Veza razgovora sa projektom sa servera (bez lokalne izmjene koja čeka slanje).
+export async function setConversationProjectFromRemote(db: DbQuery, conversationUuid: string, projectRemoteId: string | null): Promise<void> {
+  await db.runAsync(
+    'UPDATE conversations SET project_uuid = ?, project_id = (SELECT id FROM projects WHERE remote_id = ? AND deleted = 0) WHERE uuid = ? AND project_dirty = 0',
+    projectRemoteId,
+    projectRemoteId,
+    conversationUuid
+  );
+}
+
+// Lokalni ID projekta po UUID-u sa servera (ili null).
+export async function localProjectIdByRemote(db: DbQuery, remoteId: string | null): Promise<number | null> {
+  if (!remoteId) return null;
+  const rows = await db.getAllAsync<{ id: number }>('SELECT id FROM projects WHERE remote_id = ? AND deleted = 0', remoteId);
+  return rows[0]?.id ?? null;
 }
 
 export async function getConversationProjectId(db: DbQuery, conversationId: number): Promise<number | null> {

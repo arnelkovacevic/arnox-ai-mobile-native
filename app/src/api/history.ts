@@ -15,6 +15,8 @@ export interface RemoteConversationPatch {
   title?: string;
   model?: string;
   pinned?: boolean;
+  // UUID projekta na serveru, ili null (razgovor bez projekta).
+  projectId?: string | null;
 }
 
 const TIMEOUT_MS = 10000;
@@ -43,6 +45,7 @@ export async function putConversation(rawUrl: string, token: string, uuid: strin
   if (patch.title !== undefined) body.title = patch.title;
   if (patch.model !== undefined) body.model = patch.model;
   if (patch.pinned !== undefined) body.pinned = patch.pinned;
+  if (patch.projectId !== undefined) body.project_id = patch.projectId;
   const res = await call(`${baseOf(rawUrl)}/conversations/${uuid}`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -70,6 +73,7 @@ export interface RemoteChange {
   title: string | null;
   model: string | null;
   pinned: number;
+  project_id: string | null;
   updated_at: number;
 }
 

@@ -1,6 +1,9 @@
 // Panel s detaljima odgovora (vrijeme, brzina, tokeni, razlog zaustavljanja). Otvara se klikom na odgovor.
 // Nije native modal: iscrtava se unutar ekrana da ostane iznad sadržaja.
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { modelIconFor } from '@/chat/model-icon';
+import { ModelIcon } from '@/components/model-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import type { MessageMeta } from '@/db/conversations';
@@ -14,16 +17,28 @@ interface Props {
   onClose: () => void;
 }
 
-function Line({ label, value, styles }: { label: string; value: string; styles: Styles }) {
+// Red u modalu: naziv s lijeve, vrijednost s desne. Opcionalna mala ikona stoji ispred vrijednosti.
+function Line({ label, value, styles, icon }: { label: string; value: string; styles: Styles; icon?: ReactNode }) {
   return (
     <View style={styles.line}>
       <Text style={styles.label}>{label}</Text>
-      <Text style={styles.value}>{value}</Text>
+      <View style={styles.valueRow}>
+        {icon}
+        <Text style={styles.value}>{value}</Text>
+      </View>
     </View>
   );
 }
 
 type Styles = ReturnType<typeof makeStyles>;
+
+// Mala ikona modela (ista kao u izboru modela): Gemma i Qwen, a za ostale kocka.
+function modelIcon(model: string | null | undefined): ReactNode {
+  if (!model) return null;
+  const kind = modelIconFor(model);
+  if (kind) return <ModelIcon kind={kind} size={14} />;
+  return <Ionicons name="cube-outline" size={14} color="#8E8E93" />;
+}
 
 export function MessageDetails({ meta, onClose }: Props) {
   const { colors } = useTheme();
@@ -53,7 +68,7 @@ export function MessageDetails({ meta, onClose }: Props) {
         <View style={styles.divider} />
         <Line label={t('dTotal')} value={formatSeconds(meta.totalMs) ?? na} styles={styles} />
         <Line label={t('dReason')} value={t(reasonKey)} styles={styles} />
-        <Line label={t('dModel')} value={meta.model ?? na} styles={styles} />
+        <Line label={t('dModel')} value={meta.model ?? na} styles={styles} icon={modelIcon(meta.model)} />
       </View>
     </View>
   );
@@ -97,6 +112,11 @@ function makeStyles(c: Palette) {
       color: c.text,
       fontSize: Type.body,
       fontVariant: ['tabular-nums'],
+    },
+    valueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
     },
     divider: {
       height: StyleSheet.hairlineWidth,

@@ -36,6 +36,7 @@ export function ActionMenu({ items, header, top, side, onClose }: Props) {
   const cardWidth = Math.min(width - 24, 280);
   return (
     <View style={[styles.layer, { width, height }]}>
+      <BlurView intensity={18} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} pointerEvents="none" />
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
       <View style={[styles.card, { top, width: cardWidth }, side === 'left' ? { left: 12 } : { right: 12 }]}>
         <BlurView intensity={60} tint={scheme === 'dark' ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />

@@ -6,6 +6,8 @@ import { getRemoteMessages, getChanges, type RemoteChange } from '@/api/history'
 import type { SyncContext } from './engine';
 import { notifyConversationsChanged } from '@/chat/conversationsStore';
 import { loadSyncContext } from './engine';
+import { pullProjects } from './projects-sync';
+import { setConversationProjectFromRemote } from '@/db/projects';
 
 // Ima li stavki u redu čekanja za ovaj razgovor (tada lokalna izmjena pobjeđuje).
 async function hasPending(db: DbQuery, uuid: string): Promise<boolean> {
@@ -42,9 +44,11 @@ async function applyUpserted(db: DbQuery, ctx: SyncContext, owner: string, chang
   };
   if (local === null) {
     const convId = await insertSyncedConversation(db, owner, change.id, row);
+    await setConversationProjectFromRemote(db, change.id, change.project_id ?? null);
     await applyMessages(db, ctx, convId, change.id);
   } else {
     await updateSyncedConversation(db, change.id, row);
+    await setConversationProjectFromRemote(db, change.id, change.project_id ?? null);
     await applyMessages(db, ctx, local, change.id);
   }
 }
@@ -75,6 +79,9 @@ export async function pullChanges(db: DbQuery, ctx: SyncContext, owner: string):
 export async function pullSync(db: DbQuery): Promise<void> {
   const context = await loadSyncContext();
   if (!context) return;
+  // Projekti pa razgovori: veza razgovora traži projekat koji je već lokalno.
+  // Greška u projektima ne smije da zaustavi povlačenje razgovora (npr. nema mreže).
+  await pullProjects(db, context.ctx, context.owner).catch(() => undefined);
   await pullChanges(db, context.ctx, context.owner);
   // Obavještenje tek nakon što su promjene primijenjene u bazi.
   notifyConversationsChanged();

@@ -21,6 +21,7 @@ import {
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { loadAccount } from '@/storage/account';
+import { pushConversationProjects, pushProjects } from './projects-sync';
 
 // Pauze posle n-tog neuspjeha: 5 s, 30 s, 2 min, pa svakih 10 min.
 // Greške za koje stavka nikad neće uspjeti (404 od servera): ne ponavljaju se.
@@ -178,5 +179,8 @@ export async function syncBeforeStream(db: DbQuery, conversationUuid: string, on
 export async function runSync(db: DbQuery, onFailed: () => void): Promise<SyncResult> {
   const context = await loadSyncContext();
   if (!context) return { sent: 0, failed: 0 };
+  // Projekti pa veza razgovora, pa red čekanja poruka.
+  await pushProjects(db, context.ctx);
+  await pushConversationProjects(db, context.ctx);
   return processQueue(db, context.ctx, onFailed);
 }

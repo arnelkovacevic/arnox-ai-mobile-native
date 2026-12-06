@@ -289,6 +289,25 @@ CREATE TABLE gmail_tool_permissions (
 );
 `,
   },
+  {
+    // Projekti na serveru (vezani za račun): naziv, upute, i veza razgovora sa projektom.
+    // Brisanje projekta vraća razgovore bez projekta (ON DELETE SET NULL), razgovori ostaju.
+    // Vraćanje (ručno, ako treba): DROP TABLE projects; i PRAGMA user_version = 20 (kolona conversations.project_id se ostavlja).
+    version: 21,
+    sql: `
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  instructions TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_projects_user ON projects (user_id);
+ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects (id) ON DELETE SET NULL;
+CREATE INDEX idx_conversations_project ON conversations (project_id);
+`,
+  },
 ];
 
 export interface UserRow {
