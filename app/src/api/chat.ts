@@ -12,6 +12,7 @@ export type ChatErrorCode =
   | 'too_large'
   | 'unsupported'
   | 'rate_limited'
+  | 'cloud_rate_limited'
   | 'chat_busy'
   | 'model_not_found'
   | 'ollama_unavailable'

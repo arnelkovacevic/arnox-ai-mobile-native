@@ -5,13 +5,15 @@ import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchModelInfo, fetchModels, type ModelInfoResult, type ModelsResult } from '@/api/models';
+import { fetchModelInfo, fetchModels, phoneCloudModels, withPhoneCloud, type ModelInfoResult, type ModelsResult } from '@/api/models';
+import { loadModelNames, loadSelectedModels } from '@/storage/openrouter';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { useI18n, type TKey } from '@/i18n';
 import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/settings-ui';
 import { BottomSheet } from '@/components/bottom-sheet';
 import { ModelIcon } from '@/components/model-icons';
+import { ModelTabs, type ModelTab } from '@/components/model-tabs';
 import { modelIconFor } from '@/chat/model-icon';
 import { capabilityLines } from '@/chat/model-capabilities';
 import { useTheme } from '@/theme/theme';
@@ -53,6 +55,8 @@ export default function HubScreen() {
   // Model čiji su detalji otvoreni u donjem prozoru (null = zatvoren).
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ loading: boolean; result: ModelInfoResult | null }>({ loading: false, result: null });
+  // Kartica: lokalni modeli (detalji iz Ollame) ili cloud modeli (bez detalja, samo ime i ikona).
+  const [tab, setTab] = useState<ModelTab>('local');
 
   useEffect(() => {
     let cancelled = false;
@@ -60,11 +64,14 @@ export default function HubScreen() {
       const serverUrl = getServerUrl();
       const token = await loadToken().catch(() => null);
       if (!serverUrl || !token) {
-        if (!cancelled) setState({ loading: false, result: { ok: false, code: 'unreachable' } });
+        const phone = phoneCloudModels(await loadSelectedModels(), await loadModelNames());
+        if (!cancelled) setState({ loading: false, result: withPhoneCloud({ ok: false, code: 'unreachable' }, phone) });
         return;
       }
       const result = await fetchModels(serverUrl, token);
-      if (!cancelled) setState({ loading: false, result });
+      // Cloud modeli izabrani na telefonu dodaju se i u Hub.
+      const phone = phoneCloudModels(await loadSelectedModels(), await loadModelNames());
+      if (!cancelled) setState({ loading: false, result: withPhoneCloud(result, phone) });
     })();
     return () => {
       cancelled = true;
@@ -96,7 +103,8 @@ export default function HubScreen() {
     setSelected(name);
   }
 
-  const models = state.result?.ok ? state.result.models : [];
+  const allModels = state.result?.ok ? state.result.models : [];
+  const models = allModels.filter((m) => (tab === 'cloud') === (m.provider === 'openrouter'));
   const lines = detail.result?.ok ? capabilityLines(detail.result.info.capabilities) : null;
   // Ikona izabranog modela: ista kao u listi (Gemma, Qwen), a za ostale kocka.
   const selectedKind = selected ? modelIconFor(selected) : null;
@@ -113,25 +121,32 @@ export default function HubScreen() {
         <Text style={{ color: colors.textSecondary, marginHorizontal: 22, marginBottom: 12, fontSize: 13 }}>
           {t('hubHint')}
         </Text>
+        <View style={{ marginHorizontal: 16 }}>
+          <ModelTabs value={tab} onChange={setTab} />
+        </View>
         {state.loading ? (
           <ActivityIndicator color={colors.textSecondary} style={{ marginTop: 24 }} />
-        ) : state.result && !state.result.ok ? (
+        ) : tab === 'local' && state.result && !state.result.ok ? (
           <Text style={{ color: colors.danger, textAlign: 'center', marginTop: 24, paddingHorizontal: 24 }}>
             {t('modelsError')}
           </Text>
         ) : models.length === 0 ? (
-          <Text style={{ color: colors.textSecondary, textAlign: 'center', marginTop: 24 }}>{t('hubEmpty')}</Text>
+          <Text style={{ color: colors.textSecondary, textAlign: 'center', marginTop: 24, paddingHorizontal: 24 }}>
+            {tab === 'cloud' ? t('noAvailableModels') : t('hubEmpty')}
+          </Text>
         ) : (
           <Section>
             {models.map((m, index) => {
               const kind = modelIconFor(m.name);
+              const isCloud = m.provider === 'openrouter';
               return (
                 <Row
                   key={m.name}
-                  label={m.name}
+                  label={m.displayName ?? m.name}
                   icon="cube-outline"
                   iconNode={kind ? <ModelIcon kind={kind} size={22} /> : undefined}
-                  onPress={() => openDetail(m.name)}
+                  // Cloud modeli nemaju detalje iz Ollame, pa red ne otvara donji prozor.
+                  onPress={isCloud ? undefined : () => openDetail(m.name)}
                   last={index === models.length - 1}
                 />
               );

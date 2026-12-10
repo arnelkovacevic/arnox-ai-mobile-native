@@ -12,7 +12,8 @@ import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 import { messageLength } from '@/chat/attachments-state';
-import { modelIconFor } from '@/chat/model-icon';
+import { modelIconFor, type ModelIconKind } from '@/chat/model-icon';
+import { modelLabel } from '@/api/models';
 import { ModelIcon } from '@/components/model-icons';
 import { useDialog, useToast } from '@/components/overlays';
 import { getFlag } from '@/storage/settings';
@@ -219,9 +220,9 @@ export function MessageInput({
               <Ionicons name="add" size={22} color={colors.icon} />
             </Pressable>
             <Pressable style={styles.modelChip} onPressIn={onModel} accessibilityLabel={t('modelSheetTitle')}>
-              {modelIconFor(model) ? <ModelIcon kind={modelIconFor(model) as 'gemma' | 'qwen'} size={14} /> : null}
+              {modelIconFor(model) ? <ModelIcon kind={modelIconFor(model) as ModelIconKind} size={14} /> : null}
               <Text style={styles.modelText} numberOfLines={1}>
-                {model}
+                {modelLabel(model)}
               </Text>
               <Ionicons name="chevron-down" size={12} color={colors.textSecondary} />
             </Pressable>

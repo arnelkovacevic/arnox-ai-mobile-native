@@ -43,7 +43,9 @@ import {
   setSystemPrompt,
   updateMessageContent,
 } from '@/db/conversations';
-import { fetchModels } from '@/api/models';
+import { fetchModels, serverReachable } from '@/api/models';
+import { cloudUpstream, OpenRouterChatError, streamOpenRouter } from '@/api/openrouter-chat';
+import { loadOpenRouterKey } from '@/storage/openrouter';
 import { loadToken } from '@/storage/token';
 import { imageFileName } from '@/attachments/image-name';
 import { getModel, getServerUrl } from '@/storage/settings';
@@ -225,8 +227,12 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
         const m = result.models.find((x) => x.name === name);
         thinkingOk = m?.supportsThinking === true;
         toolsOk = m?.supportsTools === true;
+        // Cloud model (i ako nije na listi u .env): server ga poziva sa ključem sa servera, pa alati rade kad je server dostupan.
+        if (cloudUpstream(name) !== null) toolsOk = true;
       }
     }
+    // Cloud model: razmišljanje nije podržano. Alati dolaze sa servera (lista sa servera); bez servera nema alata.
+    if (cloudUpstream(name) !== null) thinkingOk = false;
     supportsRef.current = thinkingOk;
     setSupportsThinking(thinkingOk);
     supportsToolsRef.current = toolsOk;
@@ -333,8 +339,12 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       const assistantUuid = ids.conversationId && ids.userMessageId ? newUuid() : null;
       // Broj izbačenih starijih poruka (klijent + server), prijavljuje se ispod odgovora.
       let contextTrimmed = clientDropped;
-      const serverUrl = getServerUrl();
-      if (!serverUrl) {
+      // Cloud model sa ključem na telefonu ide direktno na OpenRouter (bez servera i bez Maca).
+      const modelNow = modelRef.current;
+      const upstream = cloudUpstream(modelNow);
+      const directKey = upstream !== null ? await loadOpenRouterKey().catch(() => null) : null;
+      const serverUrl = getServerUrl() ?? '';
+      if (!serverUrl && !directKey) {
         onNotice(t('serverNotConfigured'), 'error');
         return;
       }
@@ -355,7 +365,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       } catch {
         token = null;
       }
-      if (!token) {
+      if (!token && !directKey) {
         onNotice(t('testNoToken'), 'error');
         return;
       }
@@ -364,7 +374,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       abortRef.current = controller;
       // Posao na serveru: id dolazi događajem "job" (za Stop) i ostaje dok odgovor traje.
       jobIdRef.current = null;
-      credsRef.current = { serverUrl, token };
+      credsRef.current = { serverUrl, token: token ?? '' };
       setStreamText('');
       setThinkText('');
       setPhaseBoth('thinking');
@@ -382,9 +392,36 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
         const webNow = opts?.web ?? webRef.current;
         const masterNow = opts?.web !== undefined ? true : toolsRef.current;
         const note = webNote(masterNow, supportsToolsRef.current, webNow);
-        const result = await streamChat({
+        // Isti tok teksta za oba puta (server i direktno na OpenRouter).
+        const handleToken = (piece: string) => {
+          // Prvi tekst odgovora: statusna linija nestaje.
+          setStatus(null);
+          if (firstAt === null) firstAt = Date.now();
+          if (phaseRef.current !== 'streaming') setPhaseBoth('streaming');
+          partial += piece;
+          setStreamText(partial);
+        };
+        // Direktni režim: bez alata i pretrage (svjesna odluka), odgovor se ne traži sa servera.
+        // Alati rade samo na serveru: kad su uključeni i model podržava, ide preko servera (sa alatima).
+        // Server se provjerava samo kad treba alate; ako nije dostupan (npr. Mac ugašen), ide direktno bez alata.
+        const wantsServer = toolsRef.current && supportsToolsRef.current && serverUrl !== '' && token !== null;
+        const serverUp = wantsServer ? await serverReachable(serverUrl, token ?? '') : false;
+        const useDirect = directKey !== null && upstream !== null && !serverUp;
+        const result =
+          useDirect && directKey
+            ? {
+                outcome: await streamOpenRouter({
+                  apiKey: directKey,
+                  model: upstream ?? '',
+                  messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
+                  signal: controller.signal,
+                  onToken: handleToken,
+                }),
+                done: undefined,
+              }
+            : await streamChat({
           serverUrl,
-          token,
+          token: token ?? '',
           model: modelRef.current,
           // Pretraga "uvijek" dodaje kratku uputu modelu (samo kad je pretraga aktivna).
           messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
@@ -432,26 +469,25 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
           onConfirmRequired: (ev: ToolCallEvent) => {
             const ask = confirmRef.current;
             if (!ask) {
-              void respondToolConfirm(serverUrl, token, ev.id, false);
+              void respondToolConfirm(serverUrl, token ?? '', ev.id, false);
               return;
             }
-            void ask(ev.name, ev.arguments).then((ok) => respondToolConfirm(serverUrl, token, ev.id, ok));
+            void ask(ev.name, ev.arguments).then((ok) => respondToolConfirm(serverUrl, token ?? '', ev.id, ok));
           },
           signal: controller.signal,
-          onToken: (piece) => {
-            // Prvi tekst odgovora: statusna linija nestaje.
-            setStatus(null);
-            if (firstAt === null) firstAt = Date.now();
-            if (phaseRef.current !== 'streaming') setPhaseBoth('streaming');
-            partial += piece;
-            setStreamText(partial);
-          },
+          onToken: handleToken,
         });
         if (result.outcome === 'aborted') outcome = 'aborted';
         doneMeta = result.done;
       } catch (err) {
         outcome = 'error';
-        const code = err instanceof ChatError ? err.code : 'network';
+        // Direktni cloud režim: limit OpenRoutera ima svoju poruku.
+        const code =
+          err instanceof ChatError
+            ? err.code
+            : err instanceof OpenRouterChatError && err.code === 'rate_limited'
+              ? 'cloud_rate_limited'
+              : 'network';
         const params = err instanceof ChatError ? err.params : {};
         onNotice(t(errorKeyFor(code), params), 'error');
       } finally {
@@ -476,7 +512,8 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
             notifyConversationsChanged();
             // Poruke su stigle na server kroz /chat (ako nije bilo greške); kod greške ide u red za čekanje.
             if (ids.conversationId && ids.userMessageId && assistantUuid) {
-              if (outcome === 'error') await enqueueSync(db, ids.conversationId, 'upsert_messages').catch(() => undefined);
+              // Direktni režim: server nije dobio poruke, pa idu u red za sinhronizaciju (kad se Mac vrati).
+              if (outcome === 'error' || directKey) await enqueueSync(db, ids.conversationId, 'upsert_messages').catch(() => undefined);
               else await markMessagesSynced(db, [ids.userMessageId, assistantUuid], Date.now()).catch(() => undefined);
             }
             if (sources.length > 0) await addSources(db, botId, sources);

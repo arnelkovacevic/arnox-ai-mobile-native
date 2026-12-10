@@ -57,6 +57,7 @@ export default function SettingsIndex() {
           <Row label={t('navVoice')} icon="mic-outline" onPress={() => router.push('/settings/voice')} />
           <Row label={t('navSecurity')} icon="shield-checkmark-outline" onPress={() => router.push('/settings/security')} />
           <Row label={t('navServerModel')} icon="server-outline" onPress={() => router.push('/settings/server')} />
+          <Row label={t('navConnections')} icon="cloud-outline" onPress={() => router.push('/settings/connections')} />
           <Row label={t('navArchive')} icon="archive-outline" onPress={() => router.push('/settings/archive')} />
           <Row label={t('navRemote')} icon="phone-portrait-outline" onPress={() => router.push('/settings/remote')} last />
         </Section>

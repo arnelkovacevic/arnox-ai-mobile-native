@@ -15,3 +15,9 @@ test('ostali modeli nemaju ikonu', () => {
   expect(modelIconFor('llama3:8b')).toBeNull();
   expect(modelIconFor('qwen2.5-coder:3b')).toBe('qwen');
 });
+
+test('nvidia i nemotron (uključujući cloud prefiks) dobijaju NVIDIA ikonu', () => {
+  expect(modelIconFor('nvidia/nemotron-3-ultra-550b-a55b:free')).toBe('nvidia');
+  expect(modelIconFor('openrouter:nvidia/nemotron-3-ultra-550b-a55b:free')).toBe('nvidia');
+  expect(modelIconFor('Nemotron-mini:4b')).toBe('nvidia');
+});

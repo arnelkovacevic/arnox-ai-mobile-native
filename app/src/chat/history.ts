@@ -47,6 +47,7 @@ export type ErrorKey =
   | 'errOllamaUnavailable'
   | 'errOllamaError'
   | 'errRateLimited'
+  | 'errCloudRateLimited'
   | 'errTooLarge'
   | 'errInvalidRequest'
   | 'errStreamBroken'
@@ -78,6 +79,8 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errOllamaError';
     case 'rate_limited':
       return 'errRateLimited';
+    case 'cloud_rate_limited':
+      return 'errCloudRateLimited';
     case 'chat_busy':
       return 'chatBusy';
     case 'too_large':

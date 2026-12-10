@@ -54,8 +54,24 @@ describe('lista modela', () => {
     expect(out).toEqual({
       ok: true,
       models: [
-        { name: 'a:1b', supportsTools: true, supportsVision: false, supportsThinking: true, supportsAudio: false },
-        { name: 'b:2b', supportsTools: false, supportsVision: false, supportsThinking: false, supportsAudio: false },
+        { name: 'a:1b', displayName: null, provider: 'ollama', supportsTools: true, supportsVision: false, supportsThinking: true, supportsAudio: false },
+        { name: 'b:2b', displayName: null, provider: 'ollama', supportsTools: false, supportsVision: false, supportsThinking: false, supportsAudio: false },
+      ],
+    });
+  });
+
+  it('cloud model (provider openrouter) se prepoznaje; nepoznat provider je lokalni', () => {
+    const out = parseModels({
+      models: [
+        { name: 'openrouter:nvidia/nemotron:free', provider: 'openrouter' },
+        { name: 'x:1b', provider: 'nešto-novo' },
+      ],
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      models: [
+        { name: 'openrouter:nvidia/nemotron:free', provider: 'openrouter' },
+        { name: 'x:1b', provider: 'ollama' },
       ],
     });
   });

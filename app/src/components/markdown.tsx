@@ -3,7 +3,9 @@ import { memo, useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Radius, Type, type Palette } from '@/constants/tokens';
-import { parseMarkdown, splitInline } from '@/chat/markdown';
+import { parseMarkdown, splitInlineStyled } from '@/chat/markdown';
+import { parseMatch } from '@/chat/match-card';
+import { MatchCard } from '@/components/match-card';
 import { useI18n } from '@/i18n';
 import { useToast } from '@/components/overlays';
 import { useTheme } from '@/theme/theme';
@@ -21,6 +23,9 @@ function MarkdownBase({ text }: Props) {
     <View style={styles.wrap}>
       {blocks.map((block, index) => {
         if (block.kind === 'paragraph') {
+          // Pasus koji je čist JSON u formatu rezultata (model ga napiše bez blok koda) prikazuje se karticom.
+          const asMatch = parseMatch(block.text.trim());
+          if (asMatch) return <MatchCard key={index} match={asMatch} />;
           return (
             <Text key={index} selectable style={styles.paragraph}>
               <Inline text={block.text} styles={styles} />
@@ -41,6 +46,12 @@ function MarkdownBase({ text }: Props) {
             </View>
           );
         }
+        // Blok ```match (ili JSON u formatu rezultata, npr. kad model ne označi jezik) je kartica rezultata.
+        // Neispravan JSON ostaje kao obični kod.
+        if (block.lang === 'match' || block.lang === 'json' || block.lang === '') {
+          const match = parseMatch(block.code);
+          if (match) return <MatchCard key={index} match={match} />;
+        }
         return <CodeBlock key={index} lang={block.lang} code={block.code} styles={styles} />;
       })}
     </View>
@@ -50,9 +61,17 @@ function MarkdownBase({ text }: Props) {
 function Inline({ text, styles }: { text: string; styles: Styles }) {
   return (
     <>
-      {splitInline(text).map((seg, i) =>
+      {splitInlineStyled(text).map((seg, i) =>
         seg.code ? (
           <Text key={i} style={styles.inlineCode}>
+            {seg.text}
+          </Text>
+        ) : seg.bold ? (
+          <Text key={i} style={styles.bold}>
+            {seg.text}
+          </Text>
+        ) : seg.italic ? (
+          <Text key={i} style={styles.italic}>
             {seg.text}
           </Text>
         ) : (
@@ -119,6 +138,12 @@ function makeStyles(c: Palette) {
       color: c.text,
       fontSize: Type.body + 0.4,
       lineHeight: 23.8,
+    },
+    bold: {
+      fontWeight: '700',
+    },
+    italic: {
+      fontStyle: 'italic',
     },
     inlineCode: {
       fontFamily: 'Menlo',

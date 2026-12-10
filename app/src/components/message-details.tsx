@@ -3,6 +3,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { modelIconFor } from '@/chat/model-icon';
+import { modelLabel } from '@/api/models';
 import { ModelIcon } from '@/components/model-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
@@ -68,7 +69,7 @@ export function MessageDetails({ meta, onClose }: Props) {
         <View style={styles.divider} />
         <Line label={t('dTotal')} value={formatSeconds(meta.totalMs) ?? na} styles={styles} />
         <Line label={t('dReason')} value={t(reasonKey)} styles={styles} />
-        <Line label={t('dModel')} value={meta.model ?? na} styles={styles} icon={modelIcon(meta.model)} />
+        <Line label={t('dModel')} value={meta.model ? modelLabel(meta.model) : na} styles={styles} icon={modelIcon(meta.model)} />
       </View>
     </View>
   );

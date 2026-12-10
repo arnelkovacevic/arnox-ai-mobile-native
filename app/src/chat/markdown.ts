@@ -87,3 +87,35 @@ export function splitInline(text: string): { code: boolean; text: string }[] {
   if (last < text.length) out.push({ code: false, text: text.slice(last) });
   return out;
 }
+
+export interface InlineSeg {
+  code: boolean;
+  bold: boolean;
+  italic: boolean;
+  text: string;
+}
+
+// Kod (`...`) se izdvaja prvo. U ostatku: **podebljano** ili __podebljano__, pa *kurziv*.
+export function splitInlineStyled(text: string): InlineSeg[] {
+  const out: InlineSeg[] = [];
+  for (const seg of splitInline(text)) {
+    if (seg.code) {
+      out.push({ code: true, bold: false, italic: false, text: seg.text });
+      continue;
+    }
+    const re = /\*\*([^*\n]+?)\*\*|__([^_\n]+?)__|\*([^*\n]+?)\*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(seg.text)) !== null) {
+      if (m.index > last) out.push({ code: false, bold: false, italic: false, text: seg.text.slice(last, m.index) });
+      if (m[1] !== undefined || m[2] !== undefined) {
+        out.push({ code: false, bold: true, italic: false, text: m[1] ?? m[2] });
+      } else {
+        out.push({ code: false, bold: false, italic: true, text: m[3] });
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < seg.text.length) out.push({ code: false, bold: false, italic: false, text: seg.text.slice(last) });
+  }
+  return out;
+}

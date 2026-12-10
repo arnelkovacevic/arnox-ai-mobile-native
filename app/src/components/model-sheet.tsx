@@ -2,11 +2,13 @@
 // zasebna sekcija Razmišljanje (samo ako model to podržava).
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { fetchModels, type ModelsResult } from '@/api/models';
+import { fetchModels, phoneCloudModels, withPhoneCloud, type ModelsResult } from '@/api/models';
+import { loadModelNames, loadSelectedModels } from '@/storage/openrouter';
+import { ModelTabs } from '@/components/model-tabs';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
 import { showThinkingSection } from '@/chat/tools-state';
-import { modelIconFor } from '@/chat/model-icon';
+import { modelIconFor, type ModelIconKind } from '@/chat/model-icon';
 import { ModelIcon } from '@/components/model-icons';
 import { CenteredDialog } from '@/components/centered-dialog';
 import { getServerUrl } from '@/storage/settings';
@@ -29,10 +31,15 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [state, setState] = useState<{ loading: boolean; result: ModelsResult | null }>({ loading: false, result: null });
   // Pri svakom otvaranju: resetuj stanje (obrazac za promjenu propsa, bez sinhronog setState u efektu).
+  // Kartica: lokalni (download) ili cloud (oblak). Pri otvaranju se bira kartica trenutnog modela.
+  const [tab, setTab] = useState<'local' | 'cloud'>('local');
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
-    if (visible) setState({ loading: true, result: null });
+    if (visible) {
+      setState({ loading: true, result: null });
+      setTab(model.startsWith('openrouter:') ? 'cloud' : 'local');
+    }
   }
 
   useEffect(() => {
@@ -41,25 +48,30 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
     (async () => {
       const serverUrl = getServerUrl();
       const token = await loadToken().catch(() => null);
+      // Cloud modeli izabrani na telefonu se prikazuju odmah, pa se lista sa servera dodaje kad stigne.
+      const phone = phoneCloudModels(await loadSelectedModels(), await loadModelNames());
+      if (!cancelled) setState({ loading: serverUrl !== null && token !== null, result: withPhoneCloud({ ok: false, code: 'unreachable' }, phone) });
       const result: ModelsResult =
         serverUrl && token ? await fetchModels(serverUrl, token) : { ok: false, code: 'unreachable' };
-      if (!cancelled) setState({ loading: false, result });
+      if (!cancelled) setState({ loading: false, result: withPhoneCloud(result, phone) });
     })();
     return () => {
       cancelled = true;
     };
   }, [visible]);
 
-  const models = state.result?.ok ? state.result.models : [];
+  const all = state.result?.ok ? state.result.models : [];
+  const models = all.filter((m) => (tab === 'cloud') === (m.provider === 'openrouter'));
 
   return (
     <CenteredDialog visible={visible} title={t('modelSheetTitle')} onClose={onClose}>
+      <ModelTabs value={tab} onChange={setTab} />
       {state.loading ? <ActivityIndicator color={colors.textSecondary} style={{ marginVertical: 16 }} /> : null}
-      {!state.loading && state.result && !state.result.ok ? (
+      {!state.loading && tab === 'local' && state.result && !state.result.ok ? (
         <Text style={[styles.hint, { color: colors.danger }]}>{t('modelsError')}</Text>
       ) : null}
-      {!state.loading && state.result?.ok && models.length === 0 ? (
-        <Text style={styles.hint}>{t('noModels')}</Text>
+      {!state.loading && models.length === 0 && (tab === 'cloud' || state.result?.ok) ? (
+        <Text style={styles.hint}>{tab === 'cloud' ? t('noAvailableModels') : t('noModels')}</Text>
       ) : null}
       {models.length > 0 ? (
         <View style={styles.group}>
@@ -70,9 +82,9 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
               .join(' · ');
             return (
               <Pressable key={m.name} style={styles.row} onPress={() => onSelectModel(m.name)}>
-                {modelIconFor(m.name) ? <ModelIcon kind={modelIconFor(m.name) as 'gemma' | 'qwen'} size={22} /> : null}
+                {modelIconFor(m.name) ? <ModelIcon kind={modelIconFor(m.name) as ModelIconKind} size={22} /> : null}
                 <View style={styles.rowText}>
-                  <Text style={[styles.label, active && { color: colors.accent }]}>{m.name}</Text>
+                  <Text style={[styles.label, active && { color: colors.accent }]}>{m.displayName ?? m.name}</Text>
                   {tags ? <Text style={styles.hint}>{tags}</Text> : null}
                 </View>
                 {active ? <Text style={{ color: colors.accent, fontWeight: '700' }}>✓</Text> : null}
@@ -129,6 +141,12 @@ function makeStyles(c: Palette) {
     hint: {
       color: c.textSecondary,
       fontSize: Type.small,
+    },
+    notice: {
+      color: c.textSecondary,
+      fontSize: Type.small,
+      marginBottom: 6,
+      paddingHorizontal: 4,
     },
   });
 }

@@ -1,0 +1,25 @@
+// Veze (provajderi): samo OpenRouter je aktivan, Ollama je uvijek dodata, pretraga i grupe.
+import { filterProviders, PROVIDERS, providersInGroup } from '../providers';
+
+test('samo OpenRouter je aktivan među cloud provajderima; ostali su uskoro', () => {
+  const cloudActive = providersInGroup(PROVIDERS, 'cloud').filter((p) => p.active).map((p) => p.id);
+  expect(cloudActive).toEqual(['openrouter']);
+  expect(PROVIDERS.find((p) => p.id === 'gemini')?.active).toBe(false);
+});
+
+test('Ollama je dodata po defaultu (lokalna veza), bez mogućnosti uklanjanja ovdje', () => {
+  const ollama = PROVIDERS.find((p) => p.id === 'ollama');
+  expect(ollama?.alwaysAdded).toBe(true);
+  expect(ollama?.group).toBe('local');
+});
+
+test('pretraga po nazivu, bez razlike u velikim slovima', () => {
+  expect(filterProviders(PROVIDERS, 'open').map((p) => p.id).sort()).toEqual(['openai', 'openrouter']);
+  expect(filterProviders(PROVIDERS, '   ')).toHaveLength(PROVIDERS.length);
+  expect(filterProviders(PROVIDERS, 'nepostoji')).toEqual([]);
+});
+
+test('grupe pokrivaju sve provajdere bez ponavljanja', () => {
+  const total = (['cloud', 'local', 'more'] as const).reduce((n, g) => n + providersInGroup(PROVIDERS, g).length, 0);
+  expect(total).toBe(PROVIDERS.length);
+});

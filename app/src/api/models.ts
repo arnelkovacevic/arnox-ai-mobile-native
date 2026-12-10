@@ -1,6 +1,21 @@
 // Lista modela sa servera (GET /models iz M2). Token ide u zaglavlju.
+// provider: "ollama" = lokalni model na Macu; "openrouter" = cloud model (razgovor odlazi van računara).
+export type ModelProvider = 'ollama' | 'openrouter';
+
 export type ModelsResult =
-  | { ok: true; models: { name: string; supportsTools: boolean; supportsVision: boolean; supportsThinking: boolean; supportsAudio: boolean }[] }
+  | {
+      ok: true;
+      models: {
+        name: string;
+        // Ime za prikaz (cloud modeli, npr. "Nemotron-550b"); null = prikazuje se name.
+        displayName: string | null;
+        provider: ModelProvider;
+        supportsTools: boolean;
+        supportsVision: boolean;
+        supportsThinking: boolean;
+        supportsAudio: boolean;
+      }[];
+    }
   | { ok: false; code: 'unauthorized' | 'unreachable' | 'unavailable' | 'unexpected' };
 
 // Detalji jednog modela (GET /models/info?name=...): sažetak iz Ollame, bez template-a i modelfile-a.
@@ -25,6 +40,11 @@ export function parseModels(body: unknown): ModelsResult {
       typeof m === 'object' && m !== null && typeof (m as { name?: unknown }).name === 'string')
     .map((m) => ({
       name: m.name,
+      displayName: (() => {
+        const dn = (m as { display_name?: unknown }).display_name;
+        return typeof dn === 'string' && dn.trim() !== '' ? dn.trim() : null;
+      })(),
+      provider: ((m as { provider?: unknown }).provider === 'openrouter' ? 'openrouter' : 'ollama') as ModelProvider,
       supportsTools: m.supports_tools === true,
       supportsVision: m.supports_vision === true,
       supportsThinking: (m as { supports_thinking?: unknown }).supports_thinking === true,
@@ -62,6 +82,8 @@ export async function fetchModels(
   let res: Response;
   try {
     res = await fetchImpl(`${serverUrl}/models`, {
+      // Rok: kad Mac nije dostupan, lista se ne smije čekati unedogled (cloud modeli sa telefona se prikazuju odmah).
+      signal: AbortSignal.timeout(5000),
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     });
   } catch {
@@ -71,9 +93,64 @@ export async function fetchModels(
   if (res.status === 503) return { ok: false, code: 'unavailable' };
   if (!res.ok) return { ok: false, code: 'unexpected' };
   try {
-    return parseModels(await res.json());
+    const parsed = parseModels(await res.json());
+    if (parsed.ok) rememberLabels(parsed.models);
+    return parsed;
   } catch {
     return { ok: false, code: 'unexpected' };
+  }
+}
+
+// Imena za prikaz iz zadnje liste modela (id -> ime). Id se i dalje šalje serveru; ime je samo za prikaz.
+const labels = new Map<string, string>();
+
+function rememberLabels(models: { name: string; displayName: string | null }[]): void {
+  for (const m of models) {
+    if (m.displayName) labels.set(m.name, m.displayName);
+    else labels.delete(m.name);
+  }
+}
+
+type ModelEntry = Extract<ModelsResult, { ok: true }>['models'][number];
+
+// Cloud modeli izabrani na telefonu (direktni režim): ime za prikaz iz sačuvanih naziva.
+export function phoneCloudModels(selected: string[], names: Record<string, string>): ModelEntry[] {
+  return selected.map((id) => ({
+    name: `openrouter:${id}`,
+    displayName: names[id] ?? null,
+    provider: 'openrouter' as const,
+    supportsTools: false,
+    supportsVision: false,
+    supportsThinking: false,
+    supportsAudio: false,
+  }));
+}
+
+// Spaja listu sa servera sa cloud modelima sa telefona. Bez duplikata. Ako server nije dostupan,
+// ostaju samo cloud modeli sa telefona (lokalni zahtijevaju server).
+export function withPhoneCloud(result: ModelsResult, phone: ModelEntry[]): ModelsResult {
+  if (phone.length === 0) return result;
+  rememberLabels(phone);
+  if (!result.ok) return { ok: true, models: phone };
+  const have = new Set(result.models.map((m) => m.name));
+  return { ok: true, models: [...result.models, ...phone.filter((m) => !have.has(m.name))] };
+}
+
+// Ime za prikaz za model; bez poznatog imena vraća se sam naziv modela.
+export function modelLabel(name: string): string {
+  return labels.get(name) ?? name;
+}
+
+// Brza provjera da li je server dostupan (kratak rok). Ako nije, cloud chat ide direktno bez alata.
+export async function serverReachable(serverUrl: string, token: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${serverUrl}/health`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(3000),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
