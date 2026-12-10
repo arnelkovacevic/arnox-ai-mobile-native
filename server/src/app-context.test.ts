@@ -57,8 +57,8 @@ test('dug razgovor: context_trimmed s brojem izbačenih, prije tokena', async ()
   assert.ok(names.indexOf('context_trimmed') < names.indexOf('token'));
   const dropped = JSON.parse(/event: context_trimmed\ndata: (.*)/.exec(text)![1]).dropped as number;
   const body = fake.chatBodies[0] as { messages: { content: string }[] };
-  // +1: pravilo o jeziku odgovora je prva sistemska poruka.
-  assert.equal(body.messages.length, 40 - dropped + 1);
+  // +2: uputa za oblik odgovora i pravilo o jeziku odgovora su sistemske poruke.
+  assert.equal(body.messages.length, 40 - dropped + 2);
   assert.equal(body.messages.at(-1)?.content, messages[39].content);
 });
 
@@ -70,6 +70,6 @@ test('kratak razgovor: nema događaja context_trimmed', async () => {
     { role: 'user', content: 'Kako si?' },
   ]);
   assert.equal(text.includes('event: context_trimmed'), false);
-  // +1: pravilo o jeziku odgovora je prva sistemska poruka.
-  assert.equal((fake.chatBodies[0] as { messages: unknown[] }).messages.length, 4);
+  // +2: uputa za oblik odgovora i pravilo o jeziku odgovora su sistemske poruke.
+  assert.equal((fake.chatBodies[0] as { messages: unknown[] }).messages.length, 5);
 });

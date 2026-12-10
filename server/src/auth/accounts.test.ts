@@ -63,10 +63,10 @@ test('Bearer zaglavlje: ispravan oblik, ostalo je null', () => {
 
 test('prijava: tačno, pogrešna lozinka i nepostojeći e-mail daju isti tip odgovora', async () => {
   const store = new AccountStore(':memory:');
-  const uid = store.createUser('arnel@example.com', await hashPassword('Dobra-Lozinka-1'), true);
-  const ok = await login(store, '  Arnel@Example.com ', 'Dobra-Lozinka-1', '1.1.1.1');
+  const uid = store.createUser('test@example.com', await hashPassword('Dobra-Lozinka-1'), true);
+  const ok = await login(store, '  Test@Example.com ', 'Dobra-Lozinka-1', '1.1.1.1');
   assert.equal(ok.kind, 'ok');
-  assert.equal((await login(store, 'arnel@example.com', 'Losa-Lozinka-1', '1.1.1.1')).kind, 'invalid');
+  assert.equal((await login(store, 'test@example.com', 'Losa-Lozinka-1', '1.1.1.1')).kind, 'invalid');
   assert.equal((await login(store, 'nema@example.com', 'Losa-Lozinka-1', '1.1.1.1')).kind, 'invalid');
   assert.ok(store.findUserById(uid)?.last_login_at);
   store.close();

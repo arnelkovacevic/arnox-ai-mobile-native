@@ -12,6 +12,13 @@ export interface ToolSettings {
   attachments_enabled: boolean;
 }
 
+// Potrošnja Brave pretrage na serveru (brojač poziva ovog mjeseca). Samo brojevi.
+export interface WebUsage {
+  month: string;
+  searches: number;
+  free: number;
+}
+
 export class ToolsApiError extends Error {
   constructor(public readonly code: 'network' | 'timeout' | 'unauthorized' | 'invalid' | 'server') {
     super(code);
@@ -36,6 +43,13 @@ export async function getToolSettings(serverUrl: string, token: string): Promise
   if (res.status === 401) throw new ToolsApiError('unauthorized');
   if (!res.ok) throw new ToolsApiError('server');
   return (await res.json()) as ToolSettings;
+}
+
+export async function getWebUsage(serverUrl: string, token: string): Promise<WebUsage> {
+  const res = await send(`${serverUrl}/tools/web-usage`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } });
+  if (res.status === 401) throw new ToolsApiError('unauthorized');
+  if (!res.ok) throw new ToolsApiError('server');
+  return (await res.json()) as WebUsage;
 }
 
 export async function saveToolSettings(serverUrl: string, token: string, settings: ToolSettings): Promise<ToolSettings> {

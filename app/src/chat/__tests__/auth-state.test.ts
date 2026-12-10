@@ -6,7 +6,7 @@ describe('unos za prijavu', () => {
     expect(checkLoginInput('', 'x')).toEqual({ ok: false, reason: 'empty' });
     expect(checkLoginInput('a@b.cc', '')).toEqual({ ok: false, reason: 'empty' });
     expect(checkLoginInput('nije-mail', 'x')).toEqual({ ok: false, reason: 'email' });
-    expect(checkLoginInput('  arnel@example.com ', 'lozinka')).toEqual({ ok: true });
+    expect(checkLoginInput('  test@example.com ', 'lozinka')).toEqual({ ok: true });
   });
 });
 

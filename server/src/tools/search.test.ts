@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebError } from '../net/guard.js';
-import { duckDuckGo } from './search.js';
+import { braveSearch, duckDuckGo } from './search.js';
 import type { NetDeps, RawResponse } from './web-fetch.js';
 
 function netReturning(reply: RawResponse): NetDeps {
@@ -37,6 +37,70 @@ test('stranica bez očekivane strukture daje search_unavailable, ne prazan rezul
     duckDuckGo.search('x', netReturning({ status: 200, contentType: 'text/html', body: Buffer.from('<html>captcha</html>') }), new AbortController().signal),
     (e: unknown) => e instanceof WebError && e.code === 'search_unavailable'
   );
+});
+
+test('pretraživač vrati status različit od 200 (npr. 202): search_unavailable, ne web_failed', async () => {
+  await assert.rejects(
+    duckDuckGo.search('x', netReturning({ status: 202, contentType: 'text/html', body: null }), new AbortController().signal),
+    (e: unknown) => e instanceof WebError && e.code === 'search_unavailable'
+  );
+});
+
+test('Brave: rezultati iz JSON-a, oznake uklonjene, ključ u zaglavlju, svježina pw/pm', async () => {
+  const realFetch = globalThis.fetch;
+  let seen: { url: string; key: string | null } | null = null;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    seen = { url: String(input), key: new Headers(init?.headers).get('X-Subscription-Token') };
+    return new Response(
+      JSON.stringify({
+        web: {
+          results: [
+            { title: 'Arsenal <strong>2-4</strong> Real', url: 'https://www.example.org/utakmica', description: 'Rezultat <strong>utakmice</strong>.' },
+            { title: 'Loš', url: 'javascript:alert(1)', description: 'x' },
+          ],
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+  try {
+    const hits = await braveSearch('TEST-KLJUC').search('rezultat', netReturning({ status: 200, contentType: 'text/html', body: null }), new AbortController().signal, 'w');
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].title, 'Arsenal 2-4 Real');
+    assert.equal(hits[0].snippet, 'Rezultat utakmice.');
+    assert.equal(hits[0].domain, 'example.org');
+    assert.ok(seen);
+    assert.equal(seen!.key, 'TEST-KLJUC');
+    assert.match(seen!.url, /freshness=pw/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('Brave: onRequest se zove za svaki poziv (i kad pretraga padne)', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => new Response('{}', { status: 422 })) as typeof fetch;
+  try {
+    await assert.rejects(braveSearch('x', () => calls++).search('a', netReturning({ status: 200, contentType: 'text/html', body: null }), new AbortController().signal));
+    await assert.rejects(braveSearch('x', () => calls++).search('b', netReturning({ status: 200, contentType: 'text/html', body: null }), new AbortController().signal));
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('Brave: neuspjeh (npr. 401/429) daje search_unavailable', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('{}', { status: 429 })) as typeof fetch;
+  try {
+    await assert.rejects(
+      braveSearch('x').search('y', netReturning({ status: 200, contentType: 'text/html', body: null }), new AbortController().signal),
+      (e: unknown) => e instanceof WebError && e.code === 'search_unavailable'
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('najviše pet rezultata', async () => {

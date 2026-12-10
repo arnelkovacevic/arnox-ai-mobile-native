@@ -2,7 +2,7 @@
 // Dopuštenje: Nikad / Pitaj svaki put / Uvijek (kao kod kalendara). Kada koristi web: Automatski (model odlučuje
 // kad mu treba) / Uvijek (za aktuelne podatke uvijek ide na web). Postavke se čuvaju na serveru odmah.
 import { useEffect, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,7 +12,40 @@ import { Row, Section, SettingsHeader, useSettingsStyles } from '@/components/se
 import { useTheme } from '@/theme/theme';
 import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
-import { getToolSettings, saveToolSettings, ToolsApiError, type ToolSettings, type WebAccess, type WebUse } from '@/api/tools';
+import { getToolSettings, getWebUsage, saveToolSettings, ToolsApiError, type ToolSettings, type WebAccess, type WebUse, type WebUsage } from '@/api/tools';
+
+// Boje brojača: zeleno do 80% besplatnog dijela, narandžasto do 100%, crveno iznad (plaća se).
+const USAGE_OK = '#34C759';
+const USAGE_WARN = '#FF9F0A';
+
+function UsageCard({ usage }: { usage: WebUsage }) {
+  const { colors } = useTheme();
+  const { t } = useI18n();
+  const ratio = usage.free > 0 ? usage.searches / usage.free : 0;
+  const color = ratio > 1 ? colors.danger : ratio > 0.8 ? USAGE_WARN : USAGE_OK;
+  return (
+    <View style={usageStyles.wrap}>
+      <View style={usageStyles.top}>
+        <Text style={[usageStyles.count, { color }]}>{usage.searches}</Text>
+        <Text style={[usageStyles.of, { color: colors.textSecondary }]}>{t('toolsUsageOf', { free: usage.free })}</Text>
+      </View>
+      <View style={[usageStyles.track, { backgroundColor: colors.surfaceHigh }]}>
+        <View style={[usageStyles.fill, { width: `${Math.min(ratio, 1) * 100}%`, backgroundColor: color }]} />
+      </View>
+      <Text style={[usageStyles.pct, { color: colors.textSecondary }]}>{Math.round(ratio * 100)}%</Text>
+    </View>
+  );
+}
+
+const usageStyles = StyleSheet.create({
+  wrap: { paddingHorizontal: 16, paddingVertical: 14, gap: 10 },
+  top: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  count: { fontSize: 32, fontWeight: '700' },
+  of: { fontSize: 15 },
+  track: { height: 10, borderRadius: 5, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 5 },
+  pct: { fontSize: 13, alignSelf: 'flex-end' },
+});
 
 const ACCESS: { key: WebAccess; label: TKey }[] = [
   { key: 'never', label: 'calNever' },
@@ -61,8 +94,9 @@ export default function ToolsWebScreen() {
   const { colors } = useTheme();
   const styles = useSettingsStyles();
   const [state, setState] = useState<ToolSettings | null>(null);
+  const [usage, setUsage] = useState<WebUsage | null>(null);
 
-  // Učitavanje postavki sa servera kad se stranica otvori.
+  // Učitavanje postavki i potrošnje sa servera kad se stranica otvori.
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -74,6 +108,13 @@ export default function ToolsWebScreen() {
         if (active) setState(s);
       } catch (err) {
         toast.show(t(errorKey(err)), 'error');
+      }
+      // Brojač je dodatak: ako ne uspije, stranica radi bez kartice.
+      try {
+        const u = await getWebUsage(url, token);
+        if (active) setUsage(u);
+      } catch {
+        // Bez kartice potrošnje.
       }
     })();
     return () => {
@@ -117,6 +158,14 @@ export default function ToolsWebScreen() {
     <View style={[styles.page, { paddingTop: top + 8 }]}>
       <SettingsHeader title={t('toolsWebTitle')} leftIcon="chevron-back" onLeft={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
+        {usage ? (
+          <>
+            <Section title={t('toolsUsageTitle')} footer={t('toolsUsageFooter')}>
+              <UsageCard usage={usage} />
+            </Section>
+            <View style={[dividerStyle, { backgroundColor: colors.separator }]} />
+          </>
+        ) : null}
         {state ? (
           <>
             <Section title={t('toolsWebAccessTitle')} footer={t(ACCESS_HINT[state.web_access])}>

@@ -14,7 +14,9 @@ cd "$ROOT"
 SKIP=("CLAUDE.md" "scripts/check-personal-data.sh" ".githooks/pre-commit")
 
 # Konkretne vrijednosti su razbijene u klase ([1], [a], ...) da se ovaj fajl ne bi sam pogodio.
-PATTERNS='100\.122\.117\.41|100\.66\.115\.53|192\.168\.1\.130|\.ts\.net|tail79[1]958|macbook-pro-di-[a]rnel|[A-Za-z0-9._%+-]+@(gmail|icloud)\.com|/Users/|arnel[7]|89c8ede[c]-2e3d-406c-aca4-511cda17b2d0'
+# Javni repo nema konkretne adrese računara ni naloga. Opšti obrasci ne hvataju adrese privatne mreže
+# jer ih testovi koriste kao primjere. Konkretne vrijednosti vlasnik dodaje u svoju lokalnu kopiju.
+PATTERNS='\.ts\.net|macbook-pro-di-[a]rnel|[A-Za-z0-9._%+-]+@(gmail|icloud)\.com|/Users/|arnel[7]'
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -36,12 +38,6 @@ else
   done
 fi
 for p in "${SKIP[@]}"; do rm -f "$TMP/$p"; done
-
-# Izuzetak: javni kontakt e-mail autora, dozvoljen SAMO u README.md. Uklanja se samo iz kopije za skeniranje.
-# Ista adresa u bilo kom drugom fajlu i dalje se prijavljuje.
-if [ -f "$TMP/README.md" ]; then
-  ALLOW='arnel\.kovacevic@icloud\.com' perl -pi -e 's/$ENV{ALLOW}//g' "$TMP/README.md"
-fi
 
 status=0
 

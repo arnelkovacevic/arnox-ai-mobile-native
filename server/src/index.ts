@@ -27,10 +27,12 @@ import { createWebSearchTool } from './tools/web-search.js';
 import { WebBudget, WEB_RATE_PER_MINUTE } from './tools/web-limits.js';
 import { RateLimiter } from './rate-limit.js';
 import { ToolSettingsStore, toolAllowed } from './tools/settings.js';
-import { duckDuckGo } from './tools/search.js';
+import { braveSearch, duckDuckGo } from './tools/search.js';
 import { realNet } from './tools/web-fetch.js';
 import { FaviconService } from './favicon/favicon.js';
 import { loadConfig } from './config.js';
+import { WebUsage } from './tools/web-usage.js';
+import { dirname, join } from 'node:path';
 import { createOllamaClient } from './ollama.js';
 import { createOpenRouterClient } from './openrouter.js';
 import { createWhisperTranscriber } from './voice/transcribe.js';
@@ -76,6 +78,9 @@ const locationStore = new LocationStore(accounts.database());
 // Postavke alata (Postavke → Alati): odobrenje za web, način korištenja, uključenost alata.
 const toolSettings = new ToolSettingsStore(accounts.database());
 
+// Brojač poziva Brave pretrage po mjesecu (data/web-usage.json, pored baze računa).
+const webUsage = new WebUsage(join(dirname(config.accountsDbPath), 'web-usage.json'));
+
 // Gmail veza (OAuth): tajne dolaze iz .env; povratak ide na localhost, pa redirect_uri mora biti tačno ovaj.
 const gmailStore = new GmailStore(accounts.database());
 const gmailFetch = (url: string, init?: RequestInit) => fetch(url, init);
@@ -120,6 +125,7 @@ const transcriber = createWhisperTranscriber({
 const app = createApp({
   config,
   toolSettings,
+  webUsage,
   ollama: createOllamaClient(),
   // Cloud modeli: samo ako je OPENROUTER_API_KEY postavljen. Ključ se ne ispisuje.
   cloud: config.openrouterApiKey
@@ -139,7 +145,8 @@ const app = createApp({
       ...tools,
       createWebSearchTool({
         net: realNet,
-        provider: duckDuckGo,
+        // Brave ako je ključ u .env (BRAVE_API_KEY), inače DuckDuckGo. Ključ se ne ispisuje.
+        provider: config.braveApiKey ? braveSearch(config.braveApiKey, () => webUsage.record()) : duckDuckGo,
         log: (line) => console.log(line),
         budget: new WebBudget(),
         limiter: webLimiter,

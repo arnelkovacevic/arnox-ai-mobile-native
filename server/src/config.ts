@@ -44,6 +44,8 @@ export interface ServerConfig {
   openrouterModels: string[];
   // Imena za prikaz u aplikaciji (id -> ime), iz stavki oblika "id=Ime".
   openrouterLabels: Record<string, string>;
+  // Brave Search API ključ (tajna, nikad se ne ispisuje). Prazan = pretraga ide preko DuckDuckGo-a.
+  braveApiKey: string;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -123,12 +125,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
   const openrouterApiKey = (env.OPENROUTER_API_KEY ?? '').trim();
   const openrouterRaw = (env.OPENROUTER_BASE_URL ?? '').trim();
   const openrouterBaseUrl = openrouterRaw === '' ? OPENROUTER_DEFAULT_BASE_URL : validateBaseUrl(openrouterRaw);
+  // Brave: ako ključ nije postavljen, pretraga ostaje na DuckDuckGo-u.
+  const braveApiKey = (env.BRAVE_API_KEY ?? '').trim();
 
   return {
     host,
     port,
     openrouterApiKey,
     openrouterBaseUrl,
+    braveApiKey,
     openrouterModels: parseModelList(env.OPENROUTER_MODELS),
     openrouterLabels: parseModelLabels(env.OPENROUTER_MODELS),
     token,

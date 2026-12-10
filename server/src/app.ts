@@ -19,6 +19,7 @@ import { ChatQueue } from './jobs/queue.js';
 import { JobRegistry } from './jobs/registry.js';
 import { shouldFlushPartial } from './jobs/flush.js';
 import { ToolSettingsStore, parseToolSettingsBody } from './tools/settings.js';
+import { WEB_FREE_PER_MONTH, type WebUsage } from './tools/web-usage.js';
 import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama.js';
 import { CloudHttpError, cloudModelId, isCloudModel, type CloudClient } from './openrouter.js';
 import { validateChatBody, writeComment, writeSse } from './chat.js';
@@ -78,6 +79,8 @@ export interface AppDeps {
   transcriber?: Transcriber;
   // Postavke alata korisnika (za provjeru pri pozivu i uputu za web). Bez ovoga važe zadane vrijednosti.
   toolSettings?: ToolSettingsStore;
+  // Brojač poziva Brave pretrage po mjesecu (Postavke → Alati → Pretraga na webu).
+  webUsage?: WebUsage;
   // Alati (za testove se može zamijeniti). Podrazumijevano: now i calc.
   tools?: Tool[];
   confirms?: ConfirmRegistry;
@@ -112,7 +115,17 @@ export const MATCH_CARD_NOTE =
   'When the user asks about a football match result and you found it with the web search tool, ' +
   'answer normally AND add one fenced block with the language "match" containing only JSON with these keys: ' +
   '{"home":"team","away":"team","home_score":0,"away_score":1,"date":"DD.MM.YYYY","competition":"Serie A","round":"13. kolo","scorers":["Name 8\'"]}. ' +
-  'Use only values from the search results. If the result is not in the results, do not add the block and say you do not know.';
+  'Use only values from the search results. If the result is not in the results, do not add the block and say you do not know. ' +
+  'When the user asks for several matches (for example all results of one day), add one fenced block with the language "matches" ' +
+  'containing a JSON array of such objects, each with an extra "status" key such as "Kraj" (finished), and no other text inside the block.';
+
+// Uputa za oblik odgovora na telefonu: tabele za poređenje, naslov po stavci za rang-listu.
+// Aplikacija prikazuje tabelu u horizontalnom skrolu, a naslov i značku (citat) kao rang-listu.
+export const FORMAT_NOTE =
+  'Format the answer for a phone chat. When comparing several items with the same attributes (models, prices, specs, options), ' +
+  'use a markdown pipe table with a header row and a separator row, at most 5 columns. ' +
+  'For a ranked list or recommendations, use one heading per item ("### 1. Name"), optionally one short line starting with "> " as a label (for example "> Best for coding"), then bullet points. ' +
+  'Do not use a table for a single value or for plain prose, and do not put a table inside a code block.';
 
 // Uputa modelu: rezultati alata su podaci, ne naredbe.
 export const TOOL_NOTE =
@@ -434,6 +447,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   }
 
   // Postavke alata (Postavke → Alati): GET i PUT vlastitog korisnika.
+  // Potrošnja pretrage: samo brojevi (mjesec, broj poziva, besplatni dio). Nema ključa, upita ni korisnika.
+  async function handleWebUsage(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<number> {
+    req.resume();
+    if (req.method !== 'GET') return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET', ...cors });
+    if (!deps.webUsage) return reply(res, 503, { error: 'web_usage_disabled' }, cors);
+    const s = deps.webUsage.snapshot();
+    return reply(res, 200, { month: s.month, searches: s.searches, free: WEB_FREE_PER_MONTH }, cors);
+  }
+
   async function handleToolSettings(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
     if (!deps.toolSettings) return reply(res, 503, { error: 'accounts_disabled' }, cors);
     if (req.method === 'GET') {
@@ -780,6 +802,10 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const at = messages.findIndex((m) => m.role !== 'system');
       messages.splice(at < 0 ? messages.length : at, 0, { role: 'system', content: MATCH_CARD_NOTE });
     }
+    // Oblik odgovora (tabele i rang-lista) vrijedi za sve modele, sa alatima i bez njih.
+    // Umeće se iza uvodnih sistemskih poruka, kao i uputa za karticu, pa uputa za alate ostaje prva.
+    const formatAt = messages.findIndex((m) => m.role !== 'system');
+    messages.splice(formatAt < 0 ? messages.length : formatAt, 0, { role: 'system', content: FORMAT_NOTE });
     const toolSchemas = toolsOn
       ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
       : undefined;
@@ -1829,6 +1855,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     if (path === '/calendar/requests' || path === '/calendar/responses') return handleCalendarBridge(req, res, cors, user as ResolvedUser, path);
     if (path === '/chat/stop') return handleChatStop(req, res, cors, user as ResolvedUser);
     if (path === '/tools/settings') return handleToolSettings(req, res, cors, user as ResolvedUser);
+    if (path === '/tools/web-usage') return handleWebUsage(req, res, cors);
     const jobMatch = /^\/conversations\/([^/]+)\/job$/.exec(path);
     if (jobMatch) return handleConversationJob(req, res, cors, user as ResolvedUser, jobMatch[1]);
     if (path === '/conversations' || path.startsWith('/conversations/')) {

@@ -20,7 +20,7 @@ let store: AccountStore;
 before(async () => {
   fake = await startFakeOllama();
   store = new AccountStore(':memory:');
-  store.createUser('arnel@example.com', await hashPassword(PASSWORD), true);
+  store.createUser('test@example.com', await hashPassword(PASSWORD), true);
   const app = createApp({
     config: { ...loadConfig({ SERVER_TOKEN: TOKEN }) },
     ollama: createOllamaClient(fake.url, 2000),
@@ -49,12 +49,12 @@ async function login(email: string, password: string): Promise<Response> {
 }
 
 test('prijava: tačni podaci vraćaju token i korisnika; greška je ista za pogrešnu lozinku i nepostojeći e-mail', async () => {
-  const ok = await login('arnel@example.com', PASSWORD);
+  const ok = await login('test@example.com', PASSWORD);
   assert.equal(ok.status, 200);
   const body = (await ok.json()) as { token: string; user: { email: string; is_admin: boolean } };
   assert.ok(body.token.length > 30);
   assert.equal(body.user.is_admin, true);
-  const wrong = await login('arnel@example.com', 'Losa-Lozinka-1');
+  const wrong = await login('test@example.com', 'Losa-Lozinka-1');
   const none = await login('nema@example.com', 'Losa-Lozinka-1');
   assert.equal(wrong.status, 401);
   assert.equal(none.status, 401);
@@ -62,7 +62,7 @@ test('prijava: tačni podaci vraćaju token i korisnika; greška je ista za pogr
 });
 
 test('/auth/me radi sa sesijom; SERVER_TOKEN ne prolazi na čet rutu', async () => {
-  const body = (await (await login('arnel@example.com', PASSWORD)).json()) as { token: string };
+  const body = (await (await login('test@example.com', PASSWORD)).json()) as { token: string };
   const me = await fetch(base + '/auth/me', { headers: { Authorization: `Bearer ${body.token}` } });
   assert.equal(me.status, 200);
   const chat = await fetch(base + '/chat', {
@@ -74,7 +74,7 @@ test('/auth/me radi sa sesijom; SERVER_TOKEN ne prolazi na čet rutu', async () 
 });
 
 test('odjava opoziva sesiju: isti token daje 401 posle logout-a', async () => {
-  const body = (await (await login('arnel@example.com', PASSWORD)).json()) as { token: string };
+  const body = (await (await login('test@example.com', PASSWORD)).json()) as { token: string };
   const auth = { Authorization: `Bearer ${body.token}` };
   assert.equal((await fetch(base + '/models', { headers: auth })).status, 200);
   assert.equal((await fetch(base + '/auth/logout', { method: 'POST', headers: auth })).status, 204);
@@ -97,7 +97,7 @@ test('prijava: neispravan zahtjev (bez e-maila, bez JSON-a) je 400/415', async (
 });
 
 test('sesija istekla u bazi: 401', async () => {
-  const body = (await (await login('arnel@example.com', PASSWORD)).json()) as { token: string };
+  const body = (await (await login('test@example.com', PASSWORD)).json()) as { token: string };
   // Istek se simulira direktno u bazi: postavi expires_at u prošlost.
   (store as unknown as { db: { exec(s: string): void } }).db.exec("UPDATE sessions SET expires_at = 0");
   const res = await fetch(base + '/auth/me', { headers: { Authorization: `Bearer ${body.token}` } });
