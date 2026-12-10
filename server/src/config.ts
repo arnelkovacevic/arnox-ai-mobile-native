@@ -1,5 +1,6 @@
 // Učitavanje i provjera konfiguracije servera. Tajne se nikad ne ispisuju u porukama o greškama.
 import { VOICE_MAX_BYTES } from './voice/transcribe.js';
+import { OPENROUTER_DEFAULT_BASE_URL, parseModelLabels, parseModelList, validateBaseUrl } from './openrouter.js';
 
 export const API_VERSION = '1';
 
@@ -37,6 +38,12 @@ export interface ServerConfig {
   accountsDbPath: string;
   // Javna adresa servera za ARX kod (npr. http://203.0.113.10:8787). Samo adresa, bez tajni. null = nije postavljena.
   publicServerUrl: string | null;
+  // OpenRouter (cloud modeli). Ključ je tajna i nikad se ne ispisuje. Prazan ključ = cloud modeli isključeni.
+  openrouterApiKey: string;
+  openrouterBaseUrl: string;
+  openrouterModels: string[];
+  // Imena za prikaz u aplikaciji (id -> ime), iz stavki oblika "id=Ime".
+  openrouterLabels: Record<string, string>;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -112,9 +119,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     publicServerUrl = `${parsed.protocol}//${parsed.host}`;
   }
 
+  // OpenRouter: ako nema ključa, cloud modeli su isključeni (bez greške). Adresa mora biti https.
+  const openrouterApiKey = (env.OPENROUTER_API_KEY ?? '').trim();
+  const openrouterRaw = (env.OPENROUTER_BASE_URL ?? '').trim();
+  const openrouterBaseUrl = openrouterRaw === '' ? OPENROUTER_DEFAULT_BASE_URL : validateBaseUrl(openrouterRaw);
+
   return {
     host,
     port,
+    openrouterApiKey,
+    openrouterBaseUrl,
+    openrouterModels: parseModelList(env.OPENROUTER_MODELS),
+    openrouterLabels: parseModelLabels(env.OPENROUTER_MODELS),
     token,
     publicServerUrl,
     corsOrigins,

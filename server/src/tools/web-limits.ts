@@ -2,10 +2,10 @@
 // neutralizacija teksta izvora i skraćivanje izvoda, te registar kodova grešaka koje dobija model.
 import type { SearchHit } from './search.js';
 
-// Po odgovoru modela: najviše 2 pretrage i 2 otvaranja stranica, ukupno najviše 20 s za sve web pozive.
-export const WEB_ANSWER_MAX_SEARCHES = 2;
-export const WEB_ANSWER_MAX_FETCHES = 2;
-export const WEB_ANSWER_BUDGET_MS = 20_000;
+// Po odgovoru modela: pretrage i otvaranja stranica nisu ograničene brojem (vrijeme i minutni limit ostaju).
+export const WEB_ANSWER_MAX_SEARCHES = Number.POSITIVE_INFINITY;
+export const WEB_ANSWER_MAX_FETCHES = Number.POSITIVE_INFINITY;
+export const WEB_ANSWER_BUDGET_MS = 30_000;
 // Keš rezultata: 10 minuta, najviše 200 unosa.
 export const WEB_CACHE_TTL_MS = 10 * 60_000;
 export const WEB_CACHE_MAX_ENTRIES = 200;

@@ -23,8 +23,8 @@ import { createContactTools } from './contacts/tools.js';
 import { LocationStore } from './location/settings.js';
 import { createLocationTools } from './location/tools.js';
 import { defaultTools } from './tools/registry.js';
-import { createWebSearchTool, type SearchResultPayload } from './tools/web-search.js';
-import { TtlCache, WebBudget, WEB_RATE_PER_MINUTE } from './tools/web-limits.js';
+import { createWebSearchTool } from './tools/web-search.js';
+import { WebBudget, WEB_RATE_PER_MINUTE } from './tools/web-limits.js';
 import { RateLimiter } from './rate-limit.js';
 import { ToolSettingsStore, toolAllowed } from './tools/settings.js';
 import { duckDuckGo } from './tools/search.js';
@@ -32,6 +32,7 @@ import { realNet } from './tools/web-fetch.js';
 import { FaviconService } from './favicon/favicon.js';
 import { loadConfig } from './config.js';
 import { createOllamaClient } from './ollama.js';
+import { createOpenRouterClient } from './openrouter.js';
 import { createWhisperTranscriber } from './voice/transcribe.js';
 
 if (existsSync('.env')) {
@@ -55,7 +56,6 @@ if (!isLoopback) {
 // Alati: vrijeme, računanje i pretraga na webu (web_search: samo uz potvrdu korisnika).
 // Web pretraga se pravi za svaki zahtjev (budžet odgovora), u toolsFor. Keš i ograničenje po minuti su zajednički.
 const tools = [...defaultTools];
-const webCache = new TtlCache<SearchResultPayload>();
 const webLimiter = new RateLimiter(WEB_RATE_PER_MINUTE);
 
 // Prilozi: baza na disku; alat search_attachment dobija id-jeve priloga svakog zahtjeva.
@@ -121,6 +121,10 @@ const app = createApp({
   config,
   toolSettings,
   ollama: createOllamaClient(),
+  // Cloud modeli: samo ako je OPENROUTER_API_KEY postavljen. Ključ se ne ispisuje.
+  cloud: config.openrouterApiKey
+    ? createOpenRouterClient({ apiKey: config.openrouterApiKey, baseUrl: config.openrouterBaseUrl })
+    : undefined,
   transcriber,
   log: (line) => console.log(line),
   tools,
@@ -138,7 +142,6 @@ const app = createApp({
         provider: duckDuckGo,
         log: (line) => console.log(line),
         budget: new WebBudget(),
-        cache: webCache,
         limiter: webLimiter,
         userId,
       }),

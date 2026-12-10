@@ -6,7 +6,7 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { bareHost, isBlockedAddress, parseHttpUrl, WebError } from '../net/guard.js';
 
-export const WEB_TIMEOUT_MS = 10_000;
+export const WEB_TIMEOUT_MS = 15_000;
 export const WEB_MAX_BYTES = 1_000_000;
 export const WEB_MAX_REDIRECTS = 3;
 

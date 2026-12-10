@@ -143,12 +143,12 @@ test('tools: nepoznat alat vraća uredan rezultat greške modelu (zahtjev se ne 
   }
 });
 
-test('tools: korak limit (5): beskonačna petlja staje sa tool_limit', async () => {
+test('tools: korak limit (20): beskonačna petlja staje sa tool_limit', async () => {
   setMode('tools-loop');
   await start();
   try {
     const events = parseEvents(await (await chat('alfa:1b', { tools: true })).text());
-    assert.equal(events.filter((e) => e.event === 'tool_call').length, 5);
+    assert.equal(events.filter((e) => e.event === 'tool_call').length, 20);
     assert.equal(events.at(-1)?.event, 'error');
     assert.equal(events.at(-1)?.data.code, 'tool_limit');
   } finally {

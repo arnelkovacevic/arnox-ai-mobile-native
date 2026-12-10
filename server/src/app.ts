@@ -20,6 +20,7 @@ import { JobRegistry } from './jobs/registry.js';
 import { shouldFlushPartial } from './jobs/flush.js';
 import { ToolSettingsStore, parseToolSettingsBody } from './tools/settings.js';
 import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama.js';
+import { CloudHttpError, cloudModelId, isCloudModel, type CloudClient } from './openrouter.js';
 import { validateChatBody, writeComment, writeSse } from './chat.js';
 import { defaultTools, findTool, type Tool, type ToolResult } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
@@ -63,6 +64,8 @@ import { ProjectsStore } from './projects/store.js';
 export interface AppDeps {
   config: ServerConfig;
   ollama: OllamaClient;
+  // Cloud modeli (OpenRouter). Undefined = nema ključa, cloud modeli su isključeni.
+  cloud?: CloudClient;
   log?: (line: string) => void;
   // Interval srca (ms) za SSE i najduže čekanje na sljedeći token (za testove se može skratiti).
   heartbeatMs?: number;
@@ -99,7 +102,17 @@ export interface AppDeps {
 }
 
 // Najviše koraka alata po odgovoru.
-export const MAX_TOOL_STEPS = 5;
+// Sigurnosna granica protiv beskonačne petlje (ne ograničava normalan rad): 20 krugova alata po odgovoru.
+export const MAX_TOOL_STEPS = 20;
+// Cloud modeli: manje koraka alata (u testu model je ponavljao pretragu do limita).
+export const CLOUD_MAX_TOOL_STEPS = 20;
+
+// Uputa za karticu rezultata. Samo podaci iz pretrage; bez pretrage nema bloka.
+export const MATCH_CARD_NOTE =
+  'When the user asks about a football match result and you found it with the web search tool, ' +
+  'answer normally AND add one fenced block with the language "match" containing only JSON with these keys: ' +
+  '{"home":"team","away":"team","home_score":0,"away_score":1,"date":"DD.MM.YYYY","competition":"Serie A","round":"13. kolo","scorers":["Name 8\'"]}. ' +
+  'Use only values from the search results. If the result is not in the results, do not add the block and say you do not know.';
 
 // Uputa modelu: rezultati alata su podaci, ne naredbe.
 export const TOOL_NOTE =
@@ -324,6 +337,13 @@ function parseConversationPatch(body: unknown): ConversationPatch | null {
 
 export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResponse) => void {
   const { config, ollama } = deps;
+  // Model sa prefiksom "openrouter:" ide na OpenRouter, ostali na Ollamu (samo loopback).
+  // Bez ključa cloud model ne može da se pozove: greška se vraća kao obična greška odgovora.
+  function chatClientFor(model: string): Pick<OllamaClient, 'chatStream'> {
+    if (!isCloudModel(model)) return ollama;
+    if (!deps.cloud) throw new Error('cloud_unavailable');
+    return deps.cloud;
+  }
   // Stanje Maca za ekran Sistem i motor (prati CPU između zahtjeva).
   const systemSampler = deps.systemSampler ?? createSystemSampler();
   const log = deps.log ?? (() => {});
@@ -747,6 +767,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const uIdx = messages.map((m) => m.role).lastIndexOf('user');
       if (uIdx >= 0) messages[uIdx] = { ...messages[uIdx], images: imageParts };
     }
+    // Cloud model sa alatima: jedna pretraga, pa odgovor (sprječava petlju pretrage).
+    if (toolsOn && isCloudModel(body.model)) {
+      messages.unshift({
+        role: 'system',
+        content: 'Use the web search tool at most once. As soon as you have results, answer the user directly without calling any more tools.',
+      });
+    }
+    // Pretraga uključena: rezultat utakmice se, uz tekst, vraća i kao blok ```match (aplikacija ga prikazuje karticom).
+    // Umeće se iza uvodnih sistemskih poruka, pa uputa za alate ostaje prva.
+    if (toolsOn) {
+      const at = messages.findIndex((m) => m.role !== 'system');
+      messages.splice(at < 0 ? messages.length : at, 0, { role: 'system', content: MATCH_CARD_NOTE });
+    }
     const toolSchemas = toolsOn
       ? allowed.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))
       : undefined;
@@ -808,7 +841,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       // Statusna linija: model razmišlja (samo kategorija, bez sadržaja).
       writeSse(res, 'status', thinkingStatus());
       armIdle();
-      const stream = await ollama.chatStream(
+      const stream = await chatClientFor(body.model).chatStream(
         // Kontekst i dužina odgovora: zadane vrijednosti modela su premale za web rezultate (odgovor bi se presjekao).
         { model: body.model, messages, options: { ...CHAT_OPTIONS, ...body.options }, think: body.think ?? false, tools: toolSchemas },
         controller.signal
@@ -1031,12 +1064,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         }
 
         steps += 1;
-        if (steps >= MAX_TOOL_STEPS) {
-          writeSse(res, 'error', { code: 'tool_limit', params: { steps: String(MAX_TOOL_STEPS) } });
+        const stepLimit = isCloudModel(body.model) ? CLOUD_MAX_TOOL_STEPS : MAX_TOOL_STEPS;
+        if (steps >= stepLimit) {
+          writeSse(res, 'error', { code: 'tool_limit', params: { steps: String(stepLimit) } });
           break;
         }
       }
     } catch (err) {
+      // Dijagnostika bez sadržaja: samo naziv greške i HTTP status (ako postoji).
+      if (err instanceof Error) log(`CHAT_ERROR ${err.name} ${err instanceof CloudHttpError ? err.status : '-'}`);
       if (timedOut) {
         writeSse(res, 'error', { code: 'timeout' });
       } else if (controller.signal.aborted) {
@@ -1046,6 +1082,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         writeSse(res, 'error', { code: 'model_not_found', params: { model: body.model } });
       } else if (err instanceof Error && err.message === 'ollama_error') {
         writeSse(res, 'error', { code: 'ollama_error' });
+      } else if (err instanceof CloudHttpError) {
+        // Greška OpenRoutera (npr. 429 = limit besplatnog modela), a ne Ollama.
+        writeSse(res, 'error', { code: err.status === 429 ? 'cloud_rate_limited' : 'server_error' });
       } else {
         writeSse(res, 'error', { code: 'ollama_unavailable' });
       }
@@ -1389,6 +1428,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   // Sposobnosti modela. Model koji nije instaliran (404) i nedostupna Ollama su različite greške,
   // ne "model ne podržava alate" (prazna lista).
   async function modelCaps(model: string): Promise<{ ok: true; caps: string[] } | { ok: false; status: number; error: string }> {
+    // Cloud model nije u Ollami: sposobnosti su poznate iz konfiguracije (alati da, slike ne).
+    if (isCloudModel(model)) return { ok: true, caps: ['tools'] };
     try {
       return { ok: true, caps: await ollama.capabilities(model) };
     } catch (err) {
@@ -1951,6 +1992,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         }
         models.push({
           name: m.name,
+          provider: 'ollama',
           parameter_size: m.parameter_size ?? null,
           quantization_level: m.quantization_level ?? null,
           supports_tools: caps.includes('tools'),
@@ -1959,6 +2001,25 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           supports_audio: caps.includes('audio'),
           capabilities_known: known,
         });
+      }
+      // Cloud modeli iz OPENROUTER_MODELS: samo ako postoji ključ. Bez slika, alata i razmišljanja.
+      if (deps.cloud) {
+        for (const id of config.openrouterModels) {
+          models.push({
+            name: cloudModelId(id),
+            provider: 'openrouter',
+            // Ime za prikaz (iz OPENROUTER_MODELS "id=Ime"); id se šalje modelu, ime samo prikazuje.
+            display_name: config.openrouterLabels[id] ?? null,
+            parameter_size: null,
+            quantization_level: null,
+            // Alati su dozvoljeni i za cloud modele (svjesna odluka: rezultati alata odlaze na OpenRouter).
+            supports_tools: true,
+            supports_vision: false,
+            supports_thinking: false,
+            supports_audio: false,
+            capabilities_known: true,
+          });
+        }
       }
       return reply(res, 200, { models }, cors);
     }
