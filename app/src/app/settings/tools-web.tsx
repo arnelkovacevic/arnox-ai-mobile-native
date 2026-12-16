@@ -18,6 +18,12 @@ import { getToolSettings, getWebUsage, saveToolSettings, ToolsApiError, type Too
 const USAGE_OK = '#34C759';
 const USAGE_WARN = '#FF9F0A';
 
+// Datum GGGG-MM-DD u oblik D. M. GGGG. (isti za sva jezika).
+function formatSince(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d}. ${m}. ${y}.`;
+}
+
 function UsageCard({ usage }: { usage: WebUsage }) {
   const { colors } = useTheme();
   const { t } = useI18n();
@@ -32,7 +38,10 @@ function UsageCard({ usage }: { usage: WebUsage }) {
       <View style={[usageStyles.track, { backgroundColor: colors.surfaceHigh }]}>
         <View style={[usageStyles.fill, { width: `${Math.min(ratio, 1) * 100}%`, backgroundColor: color }]} />
       </View>
-      <Text style={[usageStyles.pct, { color: colors.textSecondary }]}>{Math.round(ratio * 100)}%</Text>
+      <View style={usageStyles.bottom}>
+        <Text style={[usageStyles.since, { color: colors.textSecondary }]}>{t('toolsUsageSince', { date: formatSince(usage.since) })}</Text>
+        <Text style={[usageStyles.pct, { color: colors.textSecondary }]}>{Math.round(ratio * 100)}%</Text>
+      </View>
     </View>
   );
 }
@@ -44,7 +53,9 @@ const usageStyles = StyleSheet.create({
   of: { fontSize: 15 },
   track: { height: 10, borderRadius: 5, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 5 },
-  pct: { fontSize: 13, alignSelf: 'flex-end' },
+  bottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  since: { fontSize: 13, flexShrink: 1 },
+  pct: { fontSize: 13 },
 });
 
 const ACCESS: { key: WebAccess; label: TKey }[] = [

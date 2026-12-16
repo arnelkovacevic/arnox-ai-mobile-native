@@ -6,6 +6,12 @@ import type { OllamaChatChunk, OllamaChatRequest, OllamaMessage, OllamaToolCall 
 
 export const OPENROUTER_DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 export const CLOUD_PREFIX = 'openrouter:';
+export const GEMINI_PREFIX = 'gemini:';
+export const ANTHROPIC_PREFIX = 'anthropic:';
+export const OPENAI_PREFIX = 'openai:';
+export const DEEPSEEK_PREFIX = 'deepseek:';
+export const KIMI_PREFIX = 'kimi:';
+export const MISTRAL_PREFIX = 'mistral:';
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
@@ -29,41 +35,57 @@ export function cloudModelId(model: string): string {
   return CLOUD_PREFIX + model;
 }
 
+export function isGeminiModel(id: string): boolean {
+  return id.startsWith(GEMINI_PREFIX);
+}
+
+export function isAnthropicModel(id: string): boolean {
+  return id.startsWith(ANTHROPIC_PREFIX);
+}
+
+export function isOpenAiModel(id: string): boolean {
+  return id.startsWith(OPENAI_PREFIX);
+}
+
+export function isDeepSeekModel(id: string): boolean {
+  return id.startsWith(DEEPSEEK_PREFIX);
+}
+
+export function isKimiModel(id: string): boolean {
+  return id.startsWith(KIMI_PREFIX);
+}
+
+export function isMistralModel(id: string): boolean {
+  return id.startsWith(MISTRAL_PREFIX);
+}
+
+// Svi cloud provajderi (OpenRouter, Gemini, Anthropic, OpenAI, DeepSeek, Kimi i Mistral).
 export function isCloudModel(id: string): boolean {
-  return id.startsWith(CLOUD_PREFIX);
+  return id.startsWith(CLOUD_PREFIX) || isGeminiModel(id) || isAnthropicModel(id) || isOpenAiModel(id) || isDeepSeekModel(id) || isKimiModel(id) || isMistralModel(id);
 }
 
-// Ime modela kako ga prima OpenRouter (bez prefiksa aplikacije).
+// Ime provajdera za poruke o grešci i log.
+export function providerName(id: string): string {
+  const names: [string, string][] = [
+    [GEMINI_PREFIX, 'Google Gemini'],
+    [ANTHROPIC_PREFIX, 'Anthropic'],
+    [OPENAI_PREFIX, 'OpenAI'],
+    [DEEPSEEK_PREFIX, 'DeepSeek'],
+    [KIMI_PREFIX, 'Kimi'],
+    [MISTRAL_PREFIX, 'Mistral AI'],
+  ];
+  return names.find(([prefix]) => id.startsWith(prefix))?.[1] ?? 'OpenRouter';
+}
+
+// Ime modela kako ga prima provajder (bez prefiksa aplikacije).
 export function upstreamModel(id: string): string {
-  return id.startsWith(CLOUD_PREFIX) ? id.slice(CLOUD_PREFIX.length) : id;
-}
-
-// Stavke iz OPENROUTER_MODELS (zarezom odvojeno). Stavka je "id" ili "id=Ime za prikaz".
-// Prazni razmaci i prazne stavke se preskaču.
-function parseEntries(raw: string | undefined): { id: string; label: string | null }[] {
-  return (raw ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s !== '')
-    .map((s) => {
-      const eq = s.indexOf('=');
-      if (eq < 0) return { id: s, label: null };
-      const label = s.slice(eq + 1).trim();
-      return { id: s.slice(0, eq).trim(), label: label === '' ? null : label };
-    })
-    .filter((e) => e.id !== '');
-}
-
-// Samo ID-jevi modela (bez imena za prikaz).
-export function parseModelList(raw: string | undefined): string[] {
-  return parseEntries(raw).map((e) => e.id);
-}
-
-// Ime za prikaz po ID-u modela (samo stavke koje ga imaju).
-export function parseModelLabels(raw: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const e of parseEntries(raw)) if (e.label) out[e.id] = e.label;
-  return out;
+  if (id.startsWith(CLOUD_PREFIX)) return id.slice(CLOUD_PREFIX.length);
+  if (isAnthropicModel(id)) return id.slice(ANTHROPIC_PREFIX.length);
+  if (isOpenAiModel(id)) return id.slice(OPENAI_PREFIX.length);
+  if (isDeepSeekModel(id)) return id.slice(DEEPSEEK_PREFIX.length);
+  if (isKimiModel(id)) return id.slice(KIMI_PREFIX.length);
+  if (isMistralModel(id)) return id.slice(MISTRAL_PREFIX.length);
+  return isGeminiModel(id) ? id.slice(GEMINI_PREFIX.length) : id;
 }
 
 // Adresa mora biti https. Vraća normalizovanu adresu bez završnog "/".
@@ -77,11 +99,13 @@ export function validateBaseUrl(raw: string): string {
 
 // Stanje jednog SSE toka: pozivi alata se sastavljaju iz delta fragmenata po indeksu.
 export interface SseState {
-  calls: Map<number, { name: string; args: string }>;
+  calls: Map<number, { name: string; args: string; extra?: unknown }>;
+  // Tok razmišljanja, samo za provajdere koji ga traže nazad uz pozive alata (null = ne skuplja se).
+  reasoning: string | null;
 }
 
-export function newSseState(): SseState {
-  return { calls: new Map() };
+export function newSseState(opts: { keepReasoning?: boolean } = {}): SseState {
+  return { calls: new Map(), reasoning: opts.keepReasoning ? '' : null };
 }
 
 // Argumenti poziva dolaze kao JSON string. Neispravan ili nepotpun JSON postaje prazan objekat.
@@ -99,8 +123,12 @@ function parseArgs(raw: string): Record<string, unknown> {
 function finishChunk(state: SseState, finish: string, content: string): OllamaChatChunk {
   const toolCalls: OllamaToolCall[] = [...state.calls.values()]
     .filter((c) => c.name !== '')
-    .map((c) => ({ function: { name: c.name, arguments: parseArgs(c.args) } }));
+    .map((c) => ({
+      function: { name: c.name, arguments: parseArgs(c.args) },
+      ...(c.extra !== undefined ? { extra_content: c.extra } : {}),
+    }));
   state.calls.clear();
+  if (state.reasoning !== null && toolCalls.length > 0) toolCalls[0].extra_content = { reasoning_content: state.reasoning };
   const message: { content?: string; tool_calls?: OllamaToolCall[] } = {};
   if (content !== '') message.content = content;
   if (toolCalls.length > 0) message.tool_calls = toolCalls;
@@ -109,6 +137,20 @@ function finishChunk(state: SseState, finish: string, content: string): OllamaCh
     done: true,
     done_reason: finish === 'tool_calls' || toolCalls.length > 0 ? 'tool_calls' : finish,
   };
+}
+
+// Sadržaj je tekst ili lista dijelova (Mistral): "text" je odgovor, "thinking" razmišljanje.
+export function splitContent(content: unknown): { text: string; thinking: string } {
+  if (typeof content === 'string') return { text: content, thinking: '' };
+  let text = '';
+  let thinking = '';
+  if (Array.isArray(content)) {
+    for (const part of content as { type?: unknown; text?: unknown; thinking?: unknown }[]) {
+      if (part.type === 'text' && typeof part.text === 'string') text += part.text;
+      if (part.type === 'thinking') thinking += splitContent(part.thinking).text;
+    }
+  }
+  return { text, thinking };
 }
 
 // Jedan SSE red (OpenAI format) u chunk oblika koji koristi ostatak servera. null = red se ignoriše.
@@ -120,7 +162,7 @@ export function sseLineToChunk(line: string, state: SseState = newSseState()): O
   let obj: {
     error?: { message?: unknown };
     choices?: {
-      delta?: { content?: unknown; tool_calls?: { index?: unknown; function?: { name?: unknown; arguments?: unknown } }[] };
+      delta?: { content?: unknown; reasoning_content?: unknown; tool_calls?: { index?: unknown; function?: { name?: unknown; arguments?: unknown }; extra_content?: unknown }[] };
       finish_reason?: unknown;
     }[];
   };
@@ -134,13 +176,19 @@ export function sseLineToChunk(line: string, state: SseState = newSseState()): O
     return { error: msg };
   }
   const choice = obj.choices?.[0];
-  const content = typeof choice?.delta?.content === 'string' ? choice.delta.content : '';
+  const { text: content, thinking } = splitContent(choice?.delta?.content);
+  if (state.reasoning !== null) state.reasoning += thinking;
+  const reasoning = choice?.delta?.reasoning_content;
+  if (state.reasoning !== null && typeof reasoning === 'string') state.reasoning += reasoning;
   // Fragmenti poziva alata: ime dolazi u prvom fragmentu, argumenti se nadovezuju.
   for (const tc of choice?.delta?.tool_calls ?? []) {
-    const idx = typeof tc.index === 'number' ? tc.index : 0;
+    // Bez indeksa (neki Gemini odgovori): novo ime znači novi poziv, inače se nastavlja zadnji.
+    const idx =
+      typeof tc.index === 'number' ? tc.index : typeof tc.function?.name === 'string' ? state.calls.size : Math.max(0, state.calls.size - 1);
     const acc = state.calls.get(idx) ?? { name: '', args: '' };
     if (typeof tc.function?.name === 'string' && acc.name === '') acc.name = tc.function.name;
     if (typeof tc.function?.arguments === 'string') acc.args += tc.function.arguments;
+    if (tc.extra_content !== undefined) acc.extra = tc.extra_content;
     state.calls.set(idx, acc);
   }
   const finish = typeof choice?.finish_reason === 'string' ? choice.finish_reason : null;
@@ -150,10 +198,13 @@ export function sseLineToChunk(line: string, state: SseState = newSseState()): O
 }
 
 // Parsira SSE tok red po red, podnosi redove razdvojene u različitim chunkovima.
-export async function* parseSse(body: ReadableStream<Uint8Array>): AsyncGenerator<OllamaChatChunk> {
+export async function* parseSse(
+  body: ReadableStream<Uint8Array>,
+  opts: { keepReasoning?: boolean } = {}
+): AsyncGenerator<OllamaChatChunk> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  const state = newSseState();
+  const state = newSseState(opts);
   let buffer = '';
   let finished = false;
   try {
@@ -190,6 +241,7 @@ export interface OpenAiToolCall {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
+  extra_content?: unknown;
 }
 
 export interface OpenAiMessage {
@@ -219,6 +271,7 @@ export function toOpenAiMessages(messages: OllamaMessage[]): OpenAiMessage[] {
           id,
           type: 'function',
           function: { name: c.function.name, arguments: JSON.stringify(c.function.arguments ?? {}) },
+          ...(c.extra_content !== undefined ? { extra_content: c.extra_content } : {}),
         };
       });
       out.push({ role: 'assistant', content: m.content === '' ? null : m.content, tool_calls });

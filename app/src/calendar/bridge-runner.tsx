@@ -7,7 +7,7 @@ import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { getCalendarState } from '@/api/calendar';
 import { pollBridgeRequests, postBridgeAnswer, type BridgeRequestIn } from '@/api/calendar-bridge';
-import { answerCreateEvent, answerListEvents, type ExcludeItem, type ReadMode } from '@/calendar/bridge-logic';
+import { answerCreateEvent, answerListEvents, answerOneEvent, type ExcludeItem, type HandlerDeps, type ReadMode } from '@/calendar/bridge-logic';
 import { answerCreateReminder, answerListReminders } from '@/calendar/reminders-logic';
 import { createReminderOnPhone, fetchReminders, listReminderLists } from '@/calendar/reminders-native';
 import { getRemindersState } from '@/api/reminders';
@@ -48,28 +48,50 @@ async function handleOne(req: BridgeRequestIn, url: string, token: string): Prom
     await postBridgeAnswer(url, token, req.id, createAnswer);
     return;
   }
-  if (req.op !== 'list_events') {
+  if (req.op !== 'list_events' && req.op !== 'get_event' && req.op !== 'delete_event') {
     await postBridgeAnswer(url, token, req.id, { ok: false, error: 'nepoznat zahtjev' });
     return;
   }
   const readMode = state.settings.read_mode as ReadMode;
   const exclude: ExcludeItem[] = state.selection.filter((r) => !r.enabled).map((r) => ({ account_name: r.account_name, calendar_name: r.calendar_name }));
-  const answer = await answerListEvents(req.params, {
+  const deps: HandlerDeps = {
     readMode: async () => readMode,
     exclude: async () => exclude,
     listCalendars: async () => {
       const list = await listPhoneCalendars();
-      return list.map((c) => ({ id: c.id, title: c.title, sourceName: c.sourceName }));
+      return list.map((c) => ({ id: c.id, title: c.title, sourceName: c.sourceName, allowsModifications: c.allowsModifications }));
     },
     getEvents: async (ids, from, to) =>
       (await LegacyCalendar.getEventsAsync(ids, from, to)).map((e) => ({
+        id: e.id,
         title: e.title,
         startDate: e.startDate,
         endDate: e.endDate,
         allDay: e.allDay,
         calendarId: e.calendarId,
+        recurring: Boolean(e.recurrenceRule?.frequency),
       })),
-  });
+  };
+  if (req.op === 'list_events') {
+    await postBridgeAnswer(url, token, req.id, await answerListEvents(req.params, deps));
+    return;
+  }
+  const answer = await answerOneEvent(
+    req.params,
+    {
+      ...deps,
+      deleteMode: async () => (state.settings.delete_mode ?? 'never') as ReadMode,
+      // Početak termina ide SAMO za ponavljajući događaj, kao broj (ms): nativni modul ne prihvata JS Date
+      // (tada brisanje pukne i odgovor nikad ne stigne). Obični događaj se briše cijeli.
+      deleteEvent: (event) =>
+        LegacyCalendar.deleteEventAsync(event.id, {
+          futureEvents: false,
+          // Tipovi biblioteke kažu string ili Date, ali nativni modul prima broj (milisekunde).
+          ...(event.recurring ? { instanceStartDate: new Date(event.startDate).getTime() as unknown as Date } : {}),
+        }),
+    },
+    req.op === 'delete_event'
+  );
   await postBridgeAnswer(url, token, req.id, answer);
 }
 
@@ -136,7 +158,12 @@ export function CalendarBridgeRunner() {
           const requests = await pollBridgeRequests(url, token);
           for (const req of requests) {
             if (stopped || !active) break;
-            await handleOne(req, url, token);
+            // Greška pri obradi se javlja serveru odmah (bez čekanja isteka). Sadržaj se ne šalje u dnevnik.
+            try {
+              await handleOne(req, url, token);
+            } catch {
+              await postBridgeAnswer(url, token, req.id, { ok: false, error: 'phone_failed' }).catch(() => undefined);
+            }
           }
         } catch {
           // Bez veze ili greška: čeka se pa se pokušava ponovo. Nikad se ne šalje sadržaj u dnevnik.

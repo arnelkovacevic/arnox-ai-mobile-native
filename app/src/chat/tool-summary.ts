@@ -7,7 +7,7 @@ export type SumKey =
   | 'sumFound'
   | 'sumNone'
   | 'sumSlots'
-  | 'sumCreatedEvent'
+  | 'sumCreatedEvent' | 'sumDeletedEvent'
   | 'sumCreatedReminder'
   | 'sumWeb'
   | 'sumResult'
@@ -147,6 +147,16 @@ export function summarizeTool(tool: ToolView, tr: Tr): ToolSummary {
       return {
         ...base,
         title: tr('sumCreatedEvent'),
+        lines: c.title === undefined ? [] : [{ title: str(c.title), subtitle: [formatRange(c.start, c.start, c.allDay, tr), str(c.calendar)].filter(Boolean).join(' · ') }],
+        output: [],
+      };
+    }
+
+    case 'delete_event': {
+      const c = (typeof r.deleted === 'object' && r.deleted !== null ? r.deleted : {}) as Record<string, unknown>;
+      return {
+        ...base,
+        title: tr('sumDeletedEvent'),
         lines: c.title === undefined ? [] : [{ title: str(c.title), subtitle: [formatRange(c.start, c.start, c.allDay, tr), str(c.calendar)].filter(Boolean).join(' · ') }],
         output: [],
       };

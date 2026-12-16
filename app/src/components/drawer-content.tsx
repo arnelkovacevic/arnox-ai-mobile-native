@@ -151,7 +151,6 @@ export function DrawerContent() {
     { key: 'navProjects', icon: 'folder-outline', onPress: () => go('/projects') },
     { key: 'navLibrary', icon: 'library-outline', onPress: () => go('/library') },
     { key: 'navImages', icon: 'image-outline', onPress: () => toast.show(t('comingSoonText')) },
-    { key: 'navMore', icon: 'ellipsis-horizontal', onPress: () => toast.show(t('comingSoonText')) },
   ];
 
   return (

@@ -7,8 +7,6 @@ import {
   cloudModelId,
   createOpenRouterClient,
   isCloudModel,
-  parseModelLabels,
-  parseModelList,
   parseSse,
   sseLineToChunk,
   toOpenAiMessages,
@@ -38,18 +36,6 @@ test('prefiks modela: dodavanje, provjera i skidanje', () => {
   assert.equal(isCloudModel('Gemma4-2b:q4'), false);
   assert.equal(upstreamModel(id), 'nvidia/nemotron-3-ultra-550b-a55b:free');
   assert.equal(upstreamModel('Gemma4-2b:q4'), 'Gemma4-2b:q4');
-});
-
-test('lista modela iz OPENROUTER_MODELS: zarezi, razmaci, prazne stavke', () => {
-  assert.deepEqual(parseModelList(undefined), []);
-  assert.deepEqual(parseModelList(''), []);
-  assert.deepEqual(parseModelList(' a/b:free , , c/d '), ['a/b:free', 'c/d']);
-});
-
-test('stavka "id=Ime" daje ime za prikaz, bez imena ostaje samo id', () => {
-  const raw = 'nvidia/nemotron-3-ultra-550b-a55b:free=Nemotron-550b, c/d , e/f=';
-  assert.deepEqual(parseModelList(raw), ['nvidia/nemotron-3-ultra-550b-a55b:free', 'c/d', 'e/f']);
-  assert.deepEqual(parseModelLabels(raw), { 'nvidia/nemotron-3-ultra-550b-a55b:free': 'Nemotron-550b' });
 });
 
 test('adresa mora biti https i normalizuje se bez završnog /', () => {

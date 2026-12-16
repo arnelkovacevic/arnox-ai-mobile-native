@@ -7,7 +7,7 @@ export const BRIDGE_TIMEOUT_MS = 10_000;
 export const BRIDGE_POLL_MS = 20_000;
 export const UNAVAILABLE = 'calendar_unavailable';
 
-export type BridgeOp = 'list_events' | 'create_event' | 'list_reminders' | 'create_reminder' | 'search_contacts' | 'get_location';
+export type BridgeOp = 'list_events' | 'create_event' | 'get_event' | 'delete_event' | 'list_reminders' | 'create_reminder' | 'search_contacts' | 'get_location';
 
 export interface BridgeRequest {
   id: string;
@@ -21,6 +21,9 @@ export interface BridgeEvent {
   end: string;
   allDay: boolean;
   calendar: string;
+  // Id događaja na telefonu (za brisanje) i je li dio serije. Starije verzije aplikacije ih ne šalju.
+  id?: string;
+  recurring?: boolean;
 }
 
 export interface BridgeReminder {
@@ -119,6 +122,7 @@ export class CalendarBridge {
 }
 
 const MAX_TEXT = 200;
+export const MAX_EVENT_ID = 300;
 const MAX_REPLY_EVENTS = 500;
 const MAX_REPLY_CONTACTS = 50;
 const MAX_PER_CONTACT = 10;
@@ -186,7 +190,17 @@ export function parseBridgeReply(body: { ok: unknown; events?: unknown; error?: 
     if (typeof e.start !== 'string' || typeof e.end !== 'string' || e.start.length > 40 || e.end.length > 40) return null;
     if (typeof e.allDay !== 'boolean') return null;
     if (typeof e.calendar !== 'string' || e.calendar.length > MAX_TEXT) return null;
-    events.push({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, calendar: e.calendar });
+    if (e.id !== undefined && (typeof e.id !== 'string' || e.id.length > MAX_EVENT_ID)) return null;
+    if (e.recurring !== undefined && typeof e.recurring !== 'boolean') return null;
+    events.push({
+      title: e.title,
+      start: e.start,
+      end: e.end,
+      allDay: e.allDay,
+      calendar: e.calendar,
+      ...(e.id !== undefined ? { id: e.id } : {}),
+      ...(e.recurring !== undefined ? { recurring: e.recurring } : {}),
+    });
   }
   return { ok: true, events };
 }

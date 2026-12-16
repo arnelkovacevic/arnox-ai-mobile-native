@@ -1,4 +1,4 @@
-// Provajderi (veze) za ekran "Veze". Samo OpenRouter je aktivan; ostali se prikazuju kao "uskoro"
+// Provajderi (veze) za ekran "Veze". Aktivni su Mistral, Kimi, DeepSeek, OpenAI, Anthropic, Gemini i OpenRouter; ostali se prikazuju kao "uskoro"
 // dok ne dobiju implementaciju. Novi cloud provajder se dodaje ovdje (id, naziv, grupa, aktivnost).
 export type ProviderGroup = 'cloud' | 'local' | 'more';
 
@@ -15,20 +15,19 @@ export interface Provider {
 }
 
 export const PROVIDERS: Provider[] = [
-  { id: 'chatgpt', name: 'ChatGPT / Codex subscription', group: 'cloud', icon: 'openai', active: false },
-  { id: 'openai', name: 'OpenAI', group: 'cloud', icon: 'openai', active: false },
-  { id: 'anthropic', name: 'Anthropic', group: 'cloud', icon: 'anthropic', active: false },
-  { id: 'gemini', name: 'Google Gemini', group: 'cloud', icon: 'gemini', active: false },
+  { id: 'openai', name: 'OpenAI', group: 'cloud', icon: 'openai', active: true },
+  { id: 'anthropic', name: 'Anthropic', group: 'cloud', icon: 'anthropic', active: true },
+  { id: 'gemini', name: 'Google Gemini', group: 'cloud', icon: 'gemini', active: true },
   { id: 'openrouter', name: 'OpenRouter', group: 'cloud', icon: 'openrouter', active: true },
-  { id: 'deepseek', name: 'DeepSeek', group: 'cloud', icon: 'deepseek', active: false },
+  { id: 'deepseek', name: 'DeepSeek', group: 'cloud', icon: 'deepseek', active: true },
   { id: 'custom', name: 'Custom', group: 'cloud', icon: 'custom', active: false },
   { id: 'llamacpp', name: 'llama.cpp', group: 'local', icon: 'llamacpp', active: false },
   { id: 'vllm', name: 'vLLM', group: 'local', icon: 'vllm', active: false },
   { id: 'sglang', name: 'SGLang', group: 'local', icon: 'sglang', active: false },
   { id: 'ollama', name: 'Ollama', group: 'local', icon: 'ollama', active: true, alwaysAdded: true },
   { id: 'zai', name: 'Z.ai', group: 'more', icon: 'zai', active: false },
-  { id: 'kimi', name: 'Kimi', group: 'more', icon: 'kimi', active: false },
-  { id: 'mistral', name: 'Mistral AI', group: 'more', icon: 'mistral', active: false },
+  { id: 'kimi', name: 'Kimi', group: 'more', icon: 'kimi', active: true },
+  { id: 'mistral', name: 'Mistral AI', group: 'more', icon: 'mistral', active: true },
   { id: 'minimax', name: 'MiniMax', group: 'more', icon: 'minimax', active: false },
 ];
 

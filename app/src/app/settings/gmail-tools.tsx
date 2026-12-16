@@ -1,6 +1,6 @@
 // Ekran "Gmail alati" (kao na screenshotima 31–32) i donji prozor za dozvolu jednog alata (screenshot 33).
 // Dozvole: Blokirano (sakriven), Traži odobrenje (zadano), Dozvoli uvijek. Čuvaju se na serveru.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,15 +15,13 @@ import { getServerUrl } from '@/storage/settings';
 import { loadToken } from '@/storage/token';
 import { CalendarApiError } from '@/api/calendar';
 import { getGmailTools, setGmailToolMode, type GmailToolMode, type GmailToolRow } from '@/api/gmail';
-import { GMAIL_TOOL_NAMES, GMAIL_TOOL_TITLES } from '@/gmail/tools-list';
+import { GMAIL_TOOL_NAMES, gmailToolTitleKey } from '@/gmail/tools-list';
 
 const MODES: GmailToolMode[] = ['blocked', 'ask', 'always'];
 const MODE_KEY: Record<GmailToolMode, TKey> = { blocked: 'gmailModeBlocked', ask: 'gmailModeAsk', always: 'gmailModeAlways' };
 const MODE_SUB: Record<GmailToolMode, TKey> = { blocked: 'gmailModeBlockedSub', ask: 'gmailModeAskSub', always: 'gmailModeAlwaysSub' };
-// Kratke oznake u listi (kao na screenshotu): Mai / Chiedi / Sempre.
+// Kratke oznake u listi (kao na screenshotu), prevedene u i18n.
 const MODE_SHORT: Record<GmailToolMode, TKey> = { blocked: 'gmailModeBlockedShort', ask: 'gmailModeAskShort', always: 'gmailModeAlwaysShort' };
-// Abecedni redoslijed po prikazanom nazivu.
-const SORTED_TOOLS = [...GMAIL_TOOL_NAMES].sort((a, b) => GMAIL_TOOL_TITLES[a].localeCompare(GMAIL_TOOL_TITLES[b]));
 
 function errorKey(err: unknown): TKey {
   if (err instanceof CalendarApiError) {
@@ -41,6 +39,12 @@ export default function GmailToolsScreen() {
   const { colors } = useTheme();
   const styles = useSettingsStyles();
   const [rows, setRows] = useState<GmailToolRow[] | null>(null);
+  // Abecedni redoslijed po prevedenom nazivu.
+  const sortedTools = useMemo(
+    () => [...GMAIL_TOOL_NAMES].sort((a, b) => t(gmailToolTitleKey(a)).localeCompare(t(gmailToolTitleKey(b)))),
+    [t]
+  );
+  const titleOf = (name: (typeof GMAIL_TOOL_NAMES)[number]) => t(gmailToolTitleKey(name));
   const [selected, setSelected] = useState<GmailToolRow | null>(null);
 
   const load = useCallback(async () => {
@@ -86,19 +90,19 @@ export default function GmailToolsScreen() {
       />
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
         <View style={[styles.card, { marginHorizontal: 16, marginBottom: 12 }]}>
-          {SORTED_TOOLS.map((name, i) => {
+          {sortedTools.map((name, i) => {
             const row = byName.get(name);
             return (
               <Pressable
                 key={name}
                 disabled={!row}
                 onPress={() => row && setSelected(row)}
-                style={[styles.row, i < SORTED_TOOLS.length - 1 && styles.rowBorder]}
+                style={[styles.row, i < sortedTools.length - 1 && styles.rowBorder]}
                 accessibilityRole="button"
               >
                 <GmailLogo size={20} />
                 <View style={styles.rowText}>
-                  <Text style={styles.rowLabel}>{GMAIL_TOOL_TITLES[name]}</Text>
+                  <Text style={styles.rowLabel}>{titleOf(name)}</Text>
                 </View>
                 <Text style={styles.rowValue}>{row ? t(MODE_SHORT[row.mode]) : ''}</Text>
                 <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
@@ -109,7 +113,7 @@ export default function GmailToolsScreen() {
         {rows === null ? <Text style={[styles.rowSubtitle, { paddingHorizontal: 20 }]}>{t('gmailToolsHint')}</Text> : null}
       </ScrollView>
 
-      <BottomSheet visible={selected !== null} title={selected ? GMAIL_TOOL_TITLES[selected.name as (typeof GMAIL_TOOL_NAMES)[number]] : ''} onClose={() => setSelected(null)}>
+      <BottomSheet visible={selected !== null} title={selected ? titleOf(selected.name as (typeof GMAIL_TOOL_NAMES)[number]) : ''} onClose={() => setSelected(null)}>
         {selected
           ? MODES.map((m, i) => (
               <Pressable

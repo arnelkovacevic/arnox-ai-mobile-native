@@ -1,10 +1,12 @@
-// Veze (provajderi): samo OpenRouter je aktivan, Ollama je uvijek dodata, pretraga i grupe.
+// Veze (provajderi): od cloud provajdera aktivni su DeepSeek, OpenAI, Anthropic, Gemini i OpenRouter, Ollama je uvijek dodata, pretraga i grupe.
 import { filterProviders, PROVIDERS, providersInGroup } from '../providers';
 
-test('samo OpenRouter je aktivan među cloud provajderima; ostali su uskoro', () => {
+test('DeepSeek, OpenAI, Anthropic, Gemini i OpenRouter su aktivni među cloud provajderima; ostali su uskoro', () => {
   const cloudActive = providersInGroup(PROVIDERS, 'cloud').filter((p) => p.active).map((p) => p.id);
-  expect(cloudActive).toEqual(['openrouter']);
-  expect(PROVIDERS.find((p) => p.id === 'gemini')?.active).toBe(false);
+  expect(cloudActive).toEqual(['openai', 'anthropic', 'gemini', 'openrouter', 'deepseek']);
+  expect(PROVIDERS.some((p) => p.id === 'chatgpt')).toBe(false);
+  expect(PROVIDERS.find((p) => p.id === 'kimi')?.active).toBe(true);
+  expect(PROVIDERS.find((p) => p.id === 'mistral')?.active).toBe(true);
 });
 
 test('Ollama je dodata po defaultu (lokalna veza), bez mogućnosti uklanjanja ovdje', () => {

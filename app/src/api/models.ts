@@ -1,6 +1,6 @@
 // Lista modela sa servera (GET /models iz M2). Token ide u zaglavlju.
-// provider: "ollama" = lokalni model na Macu; "openrouter" = cloud model (razgovor odlazi van računara).
-export type ModelProvider = 'ollama' | 'openrouter';
+// provider: "ollama" = lokalni model na Macu; "openrouter", "gemini", "anthropic", "openai", "deepseek", "kimi" i "mistral" = cloud modeli (razgovor odlazi van računara).
+export type ModelProvider = 'ollama' | 'openrouter' | 'gemini' | 'anthropic' | 'openai' | 'deepseek' | 'kimi' | 'mistral';
 
 export type ModelsResult =
   | {
@@ -44,7 +44,9 @@ export function parseModels(body: unknown): ModelsResult {
         const dn = (m as { display_name?: unknown }).display_name;
         return typeof dn === 'string' && dn.trim() !== '' ? dn.trim() : null;
       })(),
-      provider: ((m as { provider?: unknown }).provider === 'openrouter' ? 'openrouter' : 'ollama') as ModelProvider,
+      provider: (['openrouter', 'gemini', 'anthropic', 'openai', 'deepseek', 'kimi', 'mistral'].includes((m as { provider?: unknown }).provider as string)
+        ? (m as { provider?: unknown }).provider
+        : 'ollama') as ModelProvider,
       supportsTools: m.supports_tools === true,
       supportsVision: m.supports_vision === true,
       supportsThinking: (m as { supports_thinking?: unknown }).supports_thinking === true,
@@ -111,14 +113,14 @@ function rememberLabels(models: { name: string; displayName: string | null }[]):
   }
 }
 
-type ModelEntry = Extract<ModelsResult, { ok: true }>['models'][number];
+export type ModelEntry = Extract<ModelsResult, { ok: true }>['models'][number];
 
 // Cloud modeli izabrani na telefonu (direktni režim): ime za prikaz iz sačuvanih naziva.
-export function phoneCloudModels(selected: string[], names: Record<string, string>): ModelEntry[] {
+export function phoneCloudModels(selected: string[], names: Record<string, string>, provider: Exclude<ModelProvider, 'ollama'> = 'openrouter'): ModelEntry[] {
   return selected.map((id) => ({
-    name: `openrouter:${id}`,
+    name: `${provider}:${id}`,
     displayName: names[id] ?? null,
-    provider: 'openrouter' as const,
+    provider,
     supportsTools: false,
     supportsVision: false,
     supportsThinking: false,

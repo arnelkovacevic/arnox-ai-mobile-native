@@ -1,26 +1,19 @@
 // Veze (cloud i lokalni provajderi), po uzoru na ekran "Connections": glavni prekidač, tvoje veze
-// (jedan red sa prekidačem; klik na ime otvara modele) i lista za dodavanje. Samo OpenRouter je aktivan.
+// (jedan red sa prekidačem po vezi; klik na ime otvara modele) i lista za dodavanje. Aktivni su Mistral, Kimi, DeepSeek, OpenAI, Anthropic, Gemini i OpenRouter.
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchOpenRouterModels } from '@/api/openrouter-models';
 import { useDialog } from '@/components/overlays';
 import { ModelGlyph } from '@/components/model-glyph';
 import { ProviderIcon } from '@/components/provider-icon';
 import { SettingsHeader, Section } from '@/components/settings-ui';
+import { CLOUD_PROVIDERS, type CloudProviderConfig } from '@/connections/cloud-config';
 import { filterProviders, PROVIDERS, providersInGroup, type Provider, type ProviderGroup } from '@/connections/providers';
 import { useI18n, type TKey } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 import { getFlag, setFlag } from '@/storage/settings';
-import {
-  deleteOpenRouterKey,
-  loadOpenRouterEnabled,
-  loadOpenRouterKey,
-  loadSelectedModels,
-  saveOpenRouterEnabled,
-} from '@/storage/openrouter';
 
 type Check = 'idle' | 'checking' | 'ok' | 'fail';
 
@@ -32,31 +25,23 @@ const GROUP_LABEL: Record<ProviderGroup, TKey> = {
 
 export default function ConnectionsScreen() {
   const router = useRouter();
-  const dialog = useDialog();
   const { t } = useI18n();
   const { top, bottom } = useSafeAreaInsets();
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors.text, colors.textSecondary, colors.bg, colors.surfaceHigh, colors.accent), [colors]);
 
-  const [check, setCheck] = useState<Check>('idle');
   const [masterOn, setMasterOn] = useState(() => getFlag('connectionsEnabled', true));
-  const [hasKey, setHasKey] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [orEnabled, setOrEnabled] = useState(true);
-  const [expanded, setExpanded] = useState(false);
+  // Koje veze imaju sačuvan ključ na telefonu.
+  const [keys, setKeys] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
 
-  // Učitavanje stanja veze (ključ se samo provjerava da li postoji, ne prikazuje se).
+  // Učitavanje stanja veza (ključ se samo provjerava da li postoji, ne prikazuje se).
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const key = await loadOpenRouterKey();
-      const sel = await loadSelectedModels();
-      const en = await loadOpenRouterEnabled();
-      if (cancelled) return;
-      setHasKey(key !== null && key !== '');
-      setSelected(sel);
-      setOrEnabled(en);
+      const found: Record<string, boolean> = {};
+      for (const c of CLOUD_PROVIDERS) found[c.id] = Boolean(await c.store.loadKey());
+      if (!cancelled) setKeys(found);
     })();
     return () => {
       cancelled = true;
@@ -68,43 +53,7 @@ export default function ConnectionsScreen() {
     setFlag('connectionsEnabled', on);
   }
 
-  async function onToggleOpenRouter(on: boolean) {
-    setOrEnabled(on);
-    await saveOpenRouterEnabled(on);
-  }
-
-  // Provjera konekcije sa sačuvanim ključem (ključ se ne prikazuje).
-  async function onCheck() {
-    const key = await loadOpenRouterKey();
-    if (!key) {
-      setCheck('fail');
-      return;
-    }
-    setCheck('checking');
-    const res = await fetchOpenRouterModels(key);
-    setCheck(res.ok ? 'ok' : 'fail');
-  }
-
-  async function onRemove() {
-    const ok = await dialog.confirm({
-      title: t('connRemoveTitle'),
-      message: t('connRemoveBody'),
-      confirmText: t('connRemoveConfirm'),
-      cancelText: t('cancel'),
-      destructive: true,
-    });
-    if (!ok) return;
-    await deleteOpenRouterKey();
-    setHasKey(false);
-    setExpanded(false);
-    setCheck('idle');
-  }
-
-  // Siv na otvaranju; posle provjere zelen ili crven prema rezultatu.
-  const wifiColor =
-    check === 'ok' ? '#34C759' : check === 'fail' ? colors.danger : colors.textSecondary;
-  const statusLabel =
-    check === 'ok' ? t('connOk') : check === 'fail' ? t('connFail') : check === 'checking' ? t('connChecking') : t('connStatusOn');
+  const added = CLOUD_PROVIDERS.filter((c) => keys[c.id]);
 
   const filtered = filterProviders(PROVIDERS, query);
 
@@ -126,59 +75,16 @@ export default function ConnectionsScreen() {
         </View>
 
         <Section title={t('connYour')}>
-          {hasKey ? (
-            <View style={s.card}>
-              <View style={s.line}>
-                <Pressable style={s.lineMain} onPress={() => setExpanded((v) => !v)} accessibilityLabel="OpenRouter">
-                  <ProviderIcon icon="openrouter" size={24} color={colors.icon} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.lineTitle}>OpenRouter</Text>
-                    <View style={s.statusRow}>
-                      <View style={[s.dot, { backgroundColor: wifiColor }]} />
-                      <Text style={s.hint}>{statusLabel}</Text>
-                    </View>
-                  </View>
-                  <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
-                </Pressable>
-                <Switch
-                  value={orEnabled}
-                  onValueChange={onToggleOpenRouter}
-                  disabled={!masterOn}
-                  trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
-                  thumbColor="#FFFFFF"
-                />
-              </View>
-
-              {expanded ? (
-                <View style={s.expand}>
-                  {selected.length === 0 ? <Text style={s.hint}>{t('orModelsNone')}</Text> : null}
-                  {selected.map((id) => (
-                    <View key={id} style={s.modelLine}>
-                      <ModelGlyph id={id} size={20} />
-                      <Text style={s.modelName} numberOfLines={1}>{id}</Text>
-                    </View>
-                  ))}
-                  <View style={s.actions}>
-                    <Pressable onPress={onCheck} style={s.actionBtn} accessibilityLabel={t('connCheck')}>
-                      <Ionicons name="wifi-outline" size={20} color={wifiColor} />
-                    </Pressable>
-                    <Pressable
-                      onPress={() => router.push('/settings/openrouter')}
-                      style={s.actionBtn}
-                      accessibilityLabel={t('connEdit')}
-                    >
-                      <Ionicons name="pencil-outline" size={20} color={colors.icon} />
-                    </Pressable>
-                    <Pressable onPress={onRemove} style={s.actionBtn} accessibilityLabel={t('connRemove')}>
-                      <Ionicons name="trash-outline" size={20} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                </View>
-              ) : null}
-            </View>
-          ) : (
-            <Text style={s.notice}>{t('connNone')}</Text>
-          )}
+          {added.map((c) => (
+            <ConnectionCard
+              key={c.id}
+              config={c}
+              masterOn={masterOn}
+              onRemoved={() => setKeys((prev) => ({ ...prev, [c.id]: false }))}
+              styles={s}
+            />
+          ))}
+          {added.length === 0 ? <Text style={s.notice}>{t('connNone')}</Text> : null}
         </Section>
 
         {/* Divider da "Dodaj vezu" bude odvojen od prethodne sekcije */}
@@ -207,10 +113,10 @@ export default function ConnectionsScreen() {
                   <ProviderRow
                     key={p.id}
                     provider={p}
-                    added={isAdded(p, hasKey)}
+                    added={isAdded(p, keys)}
                     onPress={
-                      p.id === 'openrouter'
-                        ? () => router.push('/settings/openrouter')
+                      isCloudId(p.id)
+                        ? () => router.push(`/settings/${p.id as CloudProviderConfig['id']}`)
                         : p.id === 'ollama'
                           ? () => router.push('/settings/server')
                           : undefined
@@ -230,10 +136,136 @@ export default function ConnectionsScreen() {
   );
 }
 
-function isAdded(p: Provider, openRouterHasKey: boolean): boolean {
-  if (p.alwaysAdded) return true;
-  if (p.id === 'openrouter') return openRouterHasKey;
-  return false;
+function isCloudId(id: string): boolean {
+  return CLOUD_PROVIDERS.some((c) => c.id === id);
+}
+
+function isAdded(p: Provider, keys: Record<string, boolean>): boolean {
+  return p.alwaysAdded === true || keys[p.id] === true;
+}
+
+// Jedna dodata veza: status, prekidač, a raširena kartica pokazuje modele i radnje (provjeri, uredi, ukloni).
+function ConnectionCard({
+  config,
+  masterOn,
+  onRemoved,
+  styles: s,
+}: {
+  config: CloudProviderConfig;
+  masterOn: boolean;
+  onRemoved: () => void;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const router = useRouter();
+  const dialog = useDialog();
+  const { t } = useI18n();
+  const { colors } = useTheme();
+  const [check, setCheck] = useState<Check>('idle');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [enabled, setEnabled] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const { id, name, store } = config;
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const sel = await store.loadModels();
+      const en = await store.loadEnabled();
+      if (cancelled) return;
+      setSelected(sel);
+      setEnabled(en);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
+  async function onToggle(on: boolean) {
+    setEnabled(on);
+    await store.saveEnabled(on);
+  }
+
+  // Provjera konekcije sa sačuvanim ključem (ključ se ne prikazuje).
+  async function onCheck() {
+    const key = await store.loadKey();
+    if (!key) {
+      setCheck('fail');
+      return;
+    }
+    setCheck('checking');
+    const res = await config.fetchModels(key);
+    setCheck(res.ok ? 'ok' : 'fail');
+  }
+
+  async function onRemove() {
+    const ok = await dialog.confirm({
+      title: t('connRemoveTitle'),
+      message: t('connRemoveBody', { name }),
+      confirmText: t('connRemoveConfirm'),
+      cancelText: t('cancel'),
+      destructive: true,
+    });
+    if (!ok) return;
+    await store.clear();
+    onRemoved();
+  }
+
+  // Siv na otvaranju; posle provjere zelen ili crven prema rezultatu.
+  const wifiColor = check === 'ok' ? '#34C759' : check === 'fail' ? colors.danger : colors.textSecondary;
+  const statusLabel =
+    !enabled || !masterOn ? t('connStatusOff') : check === 'ok' ? t('connOk') : check === 'fail' ? t('connFail') : check === 'checking' ? t('connChecking') : t('connStatusOn');
+
+  return (
+    <View style={s.card}>
+      <View style={s.line}>
+        <Pressable style={s.lineMain} onPress={() => setExpanded((v) => !v)} accessibilityLabel={name}>
+          <ProviderIcon icon={id} size={24} color={colors.icon} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.lineTitle}>{name}</Text>
+            <View style={s.statusRow}>
+              <View style={[s.dot, { backgroundColor: wifiColor }]} />
+              <Text style={s.hint}>{statusLabel}</Text>
+            </View>
+          </View>
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textSecondary} />
+        </Pressable>
+        <Switch
+          value={enabled}
+          onValueChange={onToggle}
+          disabled={!masterOn}
+          trackColor={{ false: colors.surfaceHigh, true: colors.accent }}
+          thumbColor="#FFFFFF"
+        />
+      </View>
+
+      {expanded ? (
+        <View style={s.expand}>
+          {selected.length === 0 ? <Text style={s.hint}>{t('orModelsNone')}</Text> : null}
+          {selected.map((model) => (
+            <View key={model} style={s.modelLine}>
+              <ModelGlyph id={model} size={20} />
+              <Text style={s.modelName} numberOfLines={1}>{model}</Text>
+            </View>
+          ))}
+          <View style={s.actions}>
+            <Pressable onPress={onCheck} style={s.actionBtn} accessibilityLabel={t('connCheck')}>
+              <Ionicons name="wifi-outline" size={20} color={wifiColor} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push(`/settings/${id}`)}
+              style={s.actionBtn}
+              accessibilityLabel={t('connEdit')}
+            >
+              <Ionicons name="pencil-outline" size={20} color={colors.icon} />
+            </Pressable>
+            <Pressable onPress={onRemove} style={s.actionBtn} accessibilityLabel={t('connRemove')}>
+              <Ionicons name="trash-outline" size={20} color={colors.danger} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 function ProviderRow({
@@ -291,7 +323,7 @@ function makeStyles(text: string, muted: string, bg: string, surface: string, ac
     masterTitle: { color: text, fontSize: 16, fontWeight: '600' },
     hint: { color: muted, fontSize: 13 },
     notice: { color: muted, fontSize: 14, paddingHorizontal: 16, paddingVertical: 10 },
-    card: { marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: surface },
+    card: { marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: surface },
     line: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     lineMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
     lineTitle: { color: text, fontSize: 16, fontWeight: '600' },

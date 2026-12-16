@@ -5,7 +5,7 @@ export function corsHeaders(origin: string | undefined, allowed: readonly string
     'Access-Control-Allow-Origin': origin,
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Cloud-Key',
     'Access-Control-Max-Age': '600',
   };
 }

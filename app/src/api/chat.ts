@@ -13,6 +13,13 @@ export type ChatErrorCode =
   | 'unsupported'
   | 'rate_limited'
   | 'cloud_rate_limited'
+  | 'cloud_no_credit'
+  | 'cloud_no_key'
+  | 'cloud_bad_key'
+  | 'cloud_unreachable'
+  | 'cloud_model_missing'
+  | 'cloud_error'
+  | 'cloud_no_images'
   | 'chat_busy'
   | 'model_not_found'
   | 'ollama_unavailable'
@@ -41,6 +48,8 @@ export interface ChatTurn {
 }
 
 export interface StreamOptions {
+  // API ključ korisnika za cloud model (lokalni modeli ga nemaju).
+  cloudKey?: string;
   serverUrl: string;
   token: string;
   model: string;
@@ -78,7 +87,11 @@ export interface ToolCallEvent {
   id: string;
   name: string;
   arguments: unknown;
+  // Samo kod potvrde: stvarni podaci o mailu ili događaju na koji se alat odnosi.
+  preview?: ToolPreviewInfo;
 }
+
+export type ToolPreviewInfo = Record<string, string | boolean>;
 
 // Izvori pretrage na webu (numerisani u cijelom odgovoru).
 export interface SourceItem {
@@ -143,6 +156,8 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
         Authorization: `Bearer ${token}`,
+        // Ključ korisnika za cloud model: ide samo na njegov server, koji ga ne čuva.
+        ...(options.cloudKey ? { 'X-Cloud-Key': options.cloudKey } : {}),
       },
       body: JSON.stringify({
         model,
@@ -253,6 +268,14 @@ function toErrorCode(code: string | undefined): ChatErrorCode {
     case 'ollama_error':
     case 'timeout':
     case 'tool_limit':
+    case 'cloud_rate_limited':
+    case 'cloud_no_credit':
+    case 'cloud_no_key':
+    case 'cloud_bad_key':
+    case 'cloud_unreachable':
+    case 'cloud_model_missing':
+    case 'cloud_error':
+    case 'cloud_no_images':
       return code;
     default:
       return 'server_error';

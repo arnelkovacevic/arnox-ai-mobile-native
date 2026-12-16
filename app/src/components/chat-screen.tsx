@@ -22,7 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Layout, Type, Radius, type Palette } from '@/constants/tokens';
-import { useI18n } from '@/i18n';
+import { useI18n, type TKey } from '@/i18n';
 import type { Message } from '@/utils/interfaces';
 import type { AttachmentRow, MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
@@ -51,6 +51,8 @@ import { isPickInFlight, pickDocument } from '@/attachments/pickAttachment';
 import { checkPickedFile } from '@/chat/attachments-state';
 import { ModelSheet } from '@/components/model-sheet';
 import { useActionSheet, useDialog, useToast } from '@/components/overlays';
+import { ToolBadge, ToolCard } from '@/components/tool-confirm';
+import { describeTool, type ConfirmRow } from '@/chat/tool-confirm';
 import { useTheme } from '@/theme/theme';
 import { BlurView } from 'expo-blur';
 
@@ -79,7 +81,7 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
   const toast = useToast();
   const dialog = useDialog();
   const sheet = useActionSheet();
-  const { t, tList } = useI18n();
+  const { t, tList, lang } = useI18n();
   const { top } = useSafeAreaInsets();
   const { colors, scheme } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -141,26 +143,27 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
 
   // Potvrda za alat koji traži odobrenje (naš dijalog).
   const onConfirmRequest = useCallback(
-    (name: string, args: unknown) => {
-      if (name === 'web_search') {
-        // Pretraga: korisnik vidi tačno upit ili adresu koja će otići van uređaja.
-        const a = (args ?? {}) as { query?: unknown; url?: unknown };
-        const what = typeof a.query === 'string' && a.query !== '' ? t('webConfirmQuery', { query: a.query }) : t('webConfirmUrl', { url: String(a.url ?? '') });
-        return dialog.confirm({
-          title: t('toolConfirmTitle'),
-          message: `${t('webConfirmBody')}\n${what}`,
-          confirmText: t('toolConfirmApprove'),
-          cancelText: t('toolConfirmDeny'),
-        });
-      }
+    (name: string, args: unknown, preview?: Record<string, string | boolean>) => {
+      // Svi alati imaju isti prozor: pločica alata i čitljivi podaci (za web: upit ili adresa koja ide van uređaja).
+      const view = describeTool(name, args, lang, preview);
+      const row = (r: ConfirmRow) => ({
+        icon: r.icon,
+        label: r.labelKey ? t(r.labelKey as TKey) : (r.label ?? ''),
+        value: r.valueKey ? t(r.valueKey as TKey) : (r.value ?? ''),
+      });
+      // Nepoznat alat nema prevedeno ime, pa opis navodi njegov identifikator.
+      const known = view.titleKey !== 'toolConfirmTitle';
       return dialog.confirm({
-        title: t('toolConfirmTitle'),
-        message: t('toolConfirmBody', { name }) + (args ? `\n${JSON.stringify(args)}` : ''),
+        header: <ToolBadge kind={view.kind} />,
+        title: t(view.titleKey as TKey),
+        message: known ? t(view.bodyKey as TKey) : t('toolConfirmBody', { name }),
+        content: <ToolCard headline={view.headline ? row(view.headline) : null} rows={view.rows.map(row)} />,
         confirmText: t('toolConfirmApprove'),
         cancelText: t('toolConfirmDeny'),
+        destructive: view.destructive,
       });
     },
-    [dialog, t]
+    [dialog, t, lang]
   );
 
   const chat = useChat({ chatId, projectId, onChatCreated, onNotice, onConfirmRequest });

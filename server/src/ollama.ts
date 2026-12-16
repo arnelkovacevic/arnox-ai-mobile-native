@@ -10,6 +10,8 @@ export interface OllamaModelInfo {
 // Jedan NDJSON red iz /api/chat (stream). Sadržaj se prosljeđuje klijentu, nikad se ne loguje.
 export interface OllamaToolCall {
   function: { name: string; arguments: unknown };
+  // Dodatak cloud modela koji se mora vratiti uz isti poziv (Gemini: thought_signature).
+  extra_content?: unknown;
 }
 
 export interface OllamaChatChunk {

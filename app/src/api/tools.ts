@@ -17,6 +17,8 @@ export interface WebUsage {
   month: string;
   searches: number;
   free: number;
+  // Datum početka brojanja (GGGG-MM-DD).
+  since: string;
 }
 
 export class ToolsApiError extends Error {

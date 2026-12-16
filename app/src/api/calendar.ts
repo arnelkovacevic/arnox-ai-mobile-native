@@ -6,6 +6,7 @@ export type CalendarMode = 'never' | 'ask' | 'always';
 export interface CalendarSettings {
   read_mode: CalendarMode;
   write_mode: CalendarMode;
+  delete_mode: CalendarMode;
   write_account: string | null;
   write_calendar: string | null;
 }

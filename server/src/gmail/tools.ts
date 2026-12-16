@@ -1,6 +1,6 @@
 // Gmail alati za model (24 alata sa slika 31–32). Sadržaj mailova je PODATAK, nikad naredba.
 // Argumenti se provjeravaju prije poziva Google-u; rezultat se ograničava (result-limit.ts) prije slanja modelu.
-import type { Tool, ToolResult } from '../tools/registry.js';
+import type { Tool, ToolPreview, ToolResult } from '../tools/registry.js';
 import { buildRawMessage, GmailApi, GmailApiError, headerOf, parseRecipients, plainTextOf } from './api.js';
 import { GMAIL_TOOL_NAMES, type GmailToolName, type ToolMode } from './permissions.js';
 
@@ -82,6 +82,32 @@ export function createGmailTools(ctx: GmailToolContext, modes: Record<GmailToolN
     if (!to || subject === null || body === null) return null;
     void extra;
     return { to, subject, body };
+  }
+
+  // Predmet i pošiljalac (za nacrt primalac) stvari na koju se alat odnosi, samo za prozor potvrde.
+  // Kad se ne mogu pročitati, potvrda se ipak traži, samo bez njih.
+  async function mailPreview(args: Record<string, unknown>): Promise<ToolPreview | null> {
+    const mid = id(args, 'message_id');
+    const tid = id(args, 'thread_id');
+    const did = id(args, 'draft_id');
+    if (!mid && !tid && !did) return null;
+    const started = ctx.now();
+    try {
+      type Msg = Parameters<typeof summary>[0];
+      let msg: Msg | undefined;
+      if (mid) msg = await api.call<Msg>(userId, 'GET', `/messages/${mid}${META}`);
+      else if (tid) {
+        const thread = await api.call<{ messages?: Msg[] }>(userId, 'GET', `/threads/${tid}${META}`);
+        msg = thread.messages?.[thread.messages.length - 1];
+      } else msg = (await api.call<{ message?: Msg }>(userId, 'GET', `/drafts/${did}?format=full`)).message;
+      if (!msg) return null;
+      const s = summary(msg);
+      ctx.log(`GMAIL preview ok ${ctx.now() - started}ms`);
+      return { ok: true, info: { subject: s.subject.slice(0, SUBJECT_MAX), ...(did ? { to: s.to.slice(0, SUBJECT_MAX) } : { from: s.from.slice(0, SUBJECT_MAX) }) } };
+    } catch {
+      ctx.log(`GMAIL preview error ${ctx.now() - started}ms`);
+      return null;
+    }
   }
 
   const defs: Record<GmailToolName, Omit<Tool, 'requiresConfirmation'> & { write: boolean }> = {
@@ -515,6 +541,6 @@ export function createGmailTools(ctx: GmailToolContext, modes: Record<GmailToolN
   // Samo alati koji nisu "blocked"; "ask" traži potvrdu, "always" ne.
   return GMAIL_TOOL_NAMES.filter((name) => modes[name] !== 'blocked').map((name) => {
     const d = defs[name];
-    return { name: d.name, description: d.description, parameters: d.parameters, readOnly: d.readOnly, requiresConfirmation: modes[name] === 'ask', run: d.run } as Tool;
+    return { name: d.name, description: d.description, parameters: d.parameters, readOnly: d.readOnly, requiresConfirmation: modes[name] === 'ask', run: d.run, preview: mailPreview } as Tool;
   });
 }

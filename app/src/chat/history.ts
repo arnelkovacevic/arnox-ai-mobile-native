@@ -48,6 +48,14 @@ export type ErrorKey =
   | 'errOllamaError'
   | 'errRateLimited'
   | 'errCloudRateLimited'
+  | 'errCloudNoCredit'
+  | 'errCloudNoKey'
+  | 'errCloudBadKey'
+  | 'errCloudUnreachable'
+  | 'errCloudModelMissing'
+  | 'errCloudServer'
+  | 'errCloudNoImages'
+  | 'errCloudOff'
   | 'errTooLarge'
   | 'errInvalidRequest'
   | 'errStreamBroken'
@@ -81,6 +89,22 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errRateLimited';
     case 'cloud_rate_limited':
       return 'errCloudRateLimited';
+    case 'cloud_no_credit':
+      return 'errCloudNoCredit';
+    case 'cloud_no_key':
+      return 'errCloudNoKey';
+    case 'cloud_bad_key':
+      return 'errCloudBadKey';
+    case 'cloud_unreachable':
+      return 'errCloudUnreachable';
+    case 'cloud_model_missing':
+      return 'errCloudModelMissing';
+    case 'cloud_error':
+      return 'errCloudServer';
+    case 'cloud_no_images':
+      return 'errCloudNoImages';
+    case 'cloud_off':
+      return 'errCloudOff';
     case 'chat_busy':
       return 'chatBusy';
     case 'too_large':

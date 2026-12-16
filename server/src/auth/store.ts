@@ -308,6 +308,14 @@ ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects (id) ON
 CREATE INDEX idx_conversations_project ON conversations (project_id);
 `,
   },
+  {
+    // Kalendar: dozvola za brisanje događaja. Zadano "pitaj svaki put".
+    // Vraćanje (ručno, ako treba): ALTER TABLE calendar_settings DROP COLUMN delete_mode; i PRAGMA user_version = 21.
+    version: 22,
+    sql: `
+ALTER TABLE calendar_settings ADD COLUMN delete_mode TEXT NOT NULL DEFAULT 'ask' CHECK (delete_mode IN ('never', 'ask', 'always'));
+`,
+  },
 ];
 
 export interface UserRow {

@@ -1,5 +1,5 @@
 // Rutiranje modela: cloud model (prefiks "openrouter:") ide na cloud klijent, lokalni na Ollamu,
-// a /models dodaje cloud modele samo kad postoji ključ. Bez stvarne mreže (lažni klijenti).
+// i to s ključem korisnika iz zaglavlja. /models ne nudi cloud modele. Bez stvarne mreže (lažni klijenti).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -19,6 +19,14 @@ let fake: FakeOllama;
 let server: Server;
 let base: string;
 let cloudCalls: string[];
+let cloudKeys: string[];
+
+const KEY = 'kljuc-korisnika';
+const headers = (key: string | null = KEY) => ({
+  'Content-Type': 'application/json',
+  Authorization: `Bearer ${AUTH.token}`,
+  ...(key === null ? {} : { 'X-Cloud-Key': key }),
+});
 
 function config(env: Record<string, string> = {}): ServerConfig {
   return loadConfig({ SERVER_TOKEN: TOKEN, ...env });
@@ -42,7 +50,12 @@ async function start(cfg: ServerConfig, cloud?: CloudClient): Promise<void> {
     accounts: AUTH.store,
     config: cfg,
     ollama: createOllamaClient(fake.url, 2000),
-    cloud,
+    cloudClient: cloud
+      ? (_model, key) => {
+          cloudKeys.push(key);
+          return cloud;
+        }
+      : undefined,
     log: () => {},
     heartbeatMs: 60_000,
   });
@@ -63,30 +76,14 @@ after(async () => {
   await fake.close();
 });
 
-test('GET /models: cloud modeli se dodaju samo kad postoji ključ, sa provajderom', async () => {
+test('GET /models: server ne nudi cloud modele (svako bira svoje u aplikaciji)', async () => {
   fake.setMode('chat-ok');
-  cloudCalls = [];
-  const cfg = config({ OPENROUTER_MODELS: 'nvidia/nemo-test:free' });
-  await start(cfg, fakeCloud());
-  try {
-    const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${AUTH.token}` } });
-    assert.equal(res.status, 200);
-    const body = (await res.json()) as { models: { name: string; provider: string }[] };
-    const cloud = body.models.filter((m) => m.provider === 'openrouter');
-    assert.deepEqual(cloud.map((m) => m.name), [CLOUD_ID]);
-    assert.ok(body.models.some((m) => m.provider === 'ollama'), 'lokalni modeli ostaju');
-  } finally {
-    await stop();
-  }
-});
-
-test('GET /models bez ključa: nema cloud modela', async () => {
-  fake.setMode('chat-ok');
-  await start(config({ OPENROUTER_MODELS: 'nvidia/nemo-test:free' }));
+  await start(config(), fakeCloud());
   try {
     const res = await fetch(base + '/models', { headers: { Authorization: `Bearer ${AUTH.token}` } });
     const body = (await res.json()) as { models: { provider: string }[] };
-    assert.equal(body.models.filter((m) => m.provider === 'openrouter').length, 0);
+    assert.ok(body.models.length > 0);
+    assert.ok(body.models.every((m) => m.provider === 'ollama'));
   } finally {
     await stop();
   }
@@ -95,11 +92,12 @@ test('GET /models bez ključa: nema cloud modela', async () => {
 test('POST /chat sa cloud modelom ide na cloud klijent, a ne na Ollamu', async () => {
   fake.setMode('chat-ok');
   cloudCalls = [];
-  await start(config({ OPENROUTER_MODELS: 'nvidia/nemo-test:free' }), fakeCloud());
+  cloudKeys = [];
+  await start(config(), fakeCloud());
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
+      headers: headers(),
       body: JSON.stringify({ model: CLOUD_ID, messages: [{ role: 'user', content: 'zdravo' }] }),
     });
     assert.equal(res.status, 200);
@@ -107,6 +105,7 @@ test('POST /chat sa cloud modelom ide na cloud klijent, a ne na Ollamu', async (
     assert.ok(text.includes('Oblak'), 'odgovor dolazi iz cloud klijenta');
     assert.ok(!text.includes('Zdravo'), 'odgovor nije iz Ollame');
     assert.deepEqual(cloudCalls, [CLOUD_ID]);
+    assert.deepEqual(cloudKeys, [KEY]);
   } finally {
     await stop();
   }
@@ -115,11 +114,12 @@ test('POST /chat sa cloud modelom ide na cloud klijent, a ne na Ollamu', async (
 test('POST /chat sa cloud modelom i uključenim alatima: ne provjerava Ollamu, odgovara preko clouda', async () => {
   fake.setMode('chat-ok');
   cloudCalls = [];
-  await start(config({ OPENROUTER_MODELS: 'nvidia/nemo-test:free' }), fakeCloud());
+  cloudKeys = [];
+  await start(config(), fakeCloud());
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
+      headers: headers(),
       body: JSON.stringify({ model: CLOUD_ID, tools: true, messages: [{ role: 'user', content: 'zdravo' }] }),
     });
     assert.equal(res.status, 200);
@@ -131,18 +131,21 @@ test('POST /chat sa cloud modelom i uključenim alatima: ne provjerava Ollamu, o
   }
 });
 
-test('POST /chat sa cloud modelom bez ključa: nema odgovora i nema poziva Ollame', async () => {
+test('POST /chat sa cloud modelom bez ključa korisnika: greška cloud_no_key, bez poziva clouda i Ollame', async () => {
   fake.setMode('chat-ok');
-  await start(config({ OPENROUTER_MODELS: 'nvidia/nemo-test:free' }));
+  cloudCalls = [];
+  cloudKeys = [];
+  await start(config(), fakeCloud());
   try {
     const res = await fetch(base + '/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AUTH.token}` },
+      headers: headers(null),
       body: JSON.stringify({ model: CLOUD_ID, messages: [{ role: 'user', content: 'zdravo' }] }),
     });
     const text = await res.text();
-    assert.ok(!text.includes('Zdravo'), 'cloud model ne sme da padne na Ollamu');
-    assert.ok(!text.includes('Oblak'));
+    assert.ok(text.includes('cloud_no_key'));
+    assert.ok(!text.includes('Zdravo'), 'cloud model ne smije pasti na Ollamu');
+    assert.deepEqual(cloudCalls, []);
   } finally {
     await stop();
   }

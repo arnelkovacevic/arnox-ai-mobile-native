@@ -26,6 +26,7 @@
     "typescript": "6.0.3"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
     "busboy": "1.6.0",
     "csv-parse": "6.1.0",
     "pdfjs-dist": "5.4.624",

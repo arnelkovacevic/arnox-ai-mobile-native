@@ -16,6 +16,10 @@ export interface ToolResult {
   sources?: ToolSource[];
 }
 
+// Podaci o stvari na koju se alat odnosi (mail, događaj), samo za prozor potvrde. Ne idu modelu.
+// ok=false: stvar ne postoji ili se ne može pročitati, pa se potvrda i ne traži.
+export type ToolPreview = { ok: true; info: Record<string, string | boolean> } | { ok: false; error: string };
+
 export interface Tool {
   name: string;
   description: string;
@@ -23,6 +27,8 @@ export interface Tool {
   readOnly: boolean;
   requiresConfirmation: boolean;
   run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
+  // Poziva se prije potvrde; null znači da nema dodatnih podataka.
+  preview?(args: Record<string, unknown>): Promise<ToolPreview | null>;
 }
 
 export const nowTool: Tool = {

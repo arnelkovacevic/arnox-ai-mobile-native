@@ -6,8 +6,9 @@
 
 **Your own AI chat, running on your own machine.**
 
-A native mobile app that talks to a small server on your computer, which forwards every
-conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your hardware.
+A native mobile app that talks to a small server on your computer, which runs your conversations
+on a local [Ollama](https://ollama.com) model. With local models your chats stay on your hardware.
+Cloud models are optional, and every user brings their own API key.
 
 <p>
   <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge">
@@ -38,6 +39,9 @@ conversation to a local [Ollama](https://ollama.com) model. Nothing leaves your 
 ### 💬 Chat with local models
 Stream answers from any model Ollama serves on your machine, with image attachments.
 
+### ☁️ Cloud models, your own key
+OpenRouter, Google Gemini, Anthropic, OpenAI, DeepSeek, Kimi and Mistral AI. Add your key in the app, switch each connection on or off, and pick models grouped by provider.
+
 ### 🗂️ Projects
 Group conversations into projects, move them between projects, and keep them in sync across your devices.
 
@@ -51,7 +55,10 @@ Attach photos and documents to a conversation. Attachments are stored locally an
 <td width="50%" valign="top">
 
 ### 📧 Gmail and 📅 calendar (optional)
-Connect Gmail with OAuth. Tokens are encrypted on the server.
+Connect Gmail with OAuth. Tokens are encrypted on the server. The assistant can read, create and delete calendar events.
+
+### 🛠️ Tools with your permission
+Web search, calendar, reminders, contacts, location and Gmail. A clear permission window shows exactly what will run before it runs.
 
 ### 📊 System monitor
 Memory, CPU, disk and uptime of the machine that runs your models.
@@ -60,7 +67,7 @@ Memory, CPU, disk and uptime of the machine that runs your models.
 Browse past conversations and attachments, and see how much storage each user uses.
 
 ### 🔒 Private by design
-Per-user accounts, bearer-token API, rate limiting, and a server that only talks to Ollama on loopback.
+Per-user accounts, bearer-token API, rate limiting, and local models reached only on loopback. Cloud keys stay on your phone.
 
 </td>
 </tr>
@@ -81,6 +88,8 @@ flowchart LR
     B --> D["🗄️ SQLite<br/>accounts · history · projects"]
     B -. optional .-> E["🎙️ whisper.cpp<br/>voice"]
     B -. optional .-> F["📬 Gmail / Calendar<br/>OAuth"]
+    B -. "your API key" .-> G["☁️ Cloud models<br/>7 providers"]
+    A -. "tools off or server down" .-> G
 ```
 
 | Part | Folder | What it is |
@@ -123,15 +132,21 @@ npx expo start                     # open in Expo Go or a development build
 | `CREDENTIALS_MASTER_KEY` | 🔌 | Encrypts Gmail tokens. Needed only for the Gmail connector. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 🔌 | OAuth client for the Gmail connector. |
 | `VOICE_WHISPER_BIN` / `VOICE_MODEL_PATH` | 🔌 | whisper.cpp binary and model file for voice input. |
+| `BRAVE_API_KEY` | 🔌 | Brave Search for the web search tool. Without it, DuckDuckGo is used. |
 | `CORS_ORIGINS` | ➖ | Allowed web origins. Empty by default. |
 
 ✅ required · ➖ optional · 🔌 only for a specific feature
+
+### ☁️ Cloud models (optional)
+
+No server settings are needed. In the app, open **Settings → Connections**, choose a provider, paste your own API key and pick the models. Usage is billed by the provider to your account. Details: [cloud models in the setup guide](docs/SETUP.md#9-cloud-models-optional).
 
 ---
 
 ## 🙋 Who is this for
 
 - People who want an AI assistant without sending their conversations to a cloud provider.
+- People who also want to use cloud models, with their own keys, from the same app.
 - Developers who run models with Ollama and want a phone client for them.
 - Anyone who wants a self-hosted, auditable starting point for a mobile AI app.
 
@@ -179,7 +194,7 @@ npx expo start                     # open in Expo Go or a development build
 
 <p align="center">
   <img src="docs/media/02-model-picker.gif" width="260" alt="Model picker">
-  <br><sub><b>Pick any model that Ollama serves</b></sub>
+  <br><sub><b>Pick a local model, or a cloud model from your own connections</b></sub>
 </p>
 
 ---
@@ -212,7 +227,10 @@ npx expo start                     # open in Expo Go or a development build
 
 ## 🛡️ Privacy and repository hygiene
 
-- Conversations never leave your machine. The server reaches Ollama only on `127.0.0.1`.
+- With local models, conversations never leave your machine. The server reaches Ollama only on `127.0.0.1`.
+- With a cloud model, the conversation and any tool results are sent to the provider you chose, under its terms.
+- Cloud API keys are stored in the phone's secure storage, per account. The server uses a key only for the request that carries it and never stores or logs it.
+- Web search queries are sent to the search provider configured on the server.
 - Secrets live in `server/.env`, which is git-ignored.
 - A pre-commit hook (`scripts/check-personal-data.sh`) blocks commits that contain private network addresses, personal e-mail addresses or local file paths. Run `npm run setup:hooks` after cloning.
 

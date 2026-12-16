@@ -1,4 +1,5 @@
 // Ulazna tačka servera. Učitava .env iz radnog foldera, provjerava konfiguraciju i pokreće HTTP.
+import { createCloudClientFactory } from './cloud-clients.js';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
@@ -34,7 +35,6 @@ import { loadConfig } from './config.js';
 import { WebUsage } from './tools/web-usage.js';
 import { dirname, join } from 'node:path';
 import { createOllamaClient } from './ollama.js';
-import { createOpenRouterClient } from './openrouter.js';
 import { createWhisperTranscriber } from './voice/transcribe.js';
 
 if (existsSync('.env')) {
@@ -127,10 +127,8 @@ const app = createApp({
   toolSettings,
   webUsage,
   ollama: createOllamaClient(),
-  // Cloud modeli: samo ako je OPENROUTER_API_KEY postavljen. Ključ se ne ispisuje.
-  cloud: config.openrouterApiKey
-    ? createOpenRouterClient({ apiKey: config.openrouterApiKey, baseUrl: config.openrouterBaseUrl })
-    : undefined,
+  // Cloud modeli: ključ donosi korisnik uz svaki zahtjev; server nema svoje.
+  cloudClient: createCloudClientFactory({ openrouterBaseUrl: config.openrouterBaseUrl }),
   transcriber,
   log: (line) => console.log(line),
   tools,
@@ -184,6 +182,7 @@ function calendarToolsFor(userId: number) {
     bridge: calendarBridge,
     mode: settings.read_mode === 'never' ? undefined : settings.read_mode,
     writeMode: settings.write_mode,
+    deleteMode: settings.delete_mode,
     writeTarget,
     exclude,
     log: (line) => console.log(line),

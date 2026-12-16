@@ -1,6 +1,6 @@
 // Čista logika obrade zahtjeva kalendara na telefonu (bez native modula, testira se u Jestu).
 // Telefon poštuje dozvolu "Čitanje" i izbor kalendara PRIJE nego što išta vrati (dvostruka zaštita).
-// Vraća se samo: naslov, početak, kraj, je li cijeli dan i naziv kalendara. Ništa drugo.
+// Vraća se samo: id, naslov, početak, kraj, je li cijeli dan, je li dio serije i naziv kalendara. Ništa drugo.
 
 export const MAX_RANGE_DAYS = 31;
 export const MAX_EVENTS = 500;
@@ -27,6 +27,8 @@ export interface PhoneEvent {
   endDate: string | Date;
   allDay: boolean;
   calendarId: string;
+  id?: string;
+  recurring?: boolean;
 }
 
 export interface SafeEvent {
@@ -35,6 +37,9 @@ export interface SafeEvent {
   end: string;
   allDay: boolean;
   calendar: string;
+  // Id događaja i je li dio serije (potrebno za brisanje).
+  id?: string;
+  recurring?: boolean;
 }
 
 // Podsjetnik bez bilješki i bez ostalih polja: naslov, rok (ili null) i naziv liste.
@@ -80,6 +85,8 @@ export function toSafeEvent(e: PhoneEvent, calendarTitleById: Map<string, string
     end: end.toISOString(),
     allDay: e.allDay === true,
     calendar: (calendarTitleById.get(e.calendarId) ?? '').slice(0, TEXT_MAX),
+    ...(e.id ? { id: e.id } : {}),
+    ...(e.recurring ? { recurring: true } : {}),
   };
 }
 
@@ -150,4 +157,39 @@ export async function answerCreateEvent(params: Record<string, unknown>, deps: C
       calendar: target.title.slice(0, TEXT_MAX),
     },
   };
+}
+
+// Jedan događaj po id-ju i početku: "get_event" ga samo vraća (za prozor dozvole), "delete_event" ga briše.
+// Briše se samo taj termin, samo iz uključenog kalendara koji se smije mijenjati.
+export interface DeleteDeps extends HandlerDeps {
+  deleteMode(): Promise<ReadMode>;
+  deleteEvent(event: PhoneEvent & { id: string }): Promise<void>;
+}
+
+export async function answerOneEvent(params: Record<string, unknown>, deps: DeleteDeps, remove: boolean): Promise<BridgeAnswer> {
+  if ((await deps.deleteMode()) === 'never') return { ok: false, error: 'brisanje iz kalendara je isključeno' };
+  if ((await deps.readMode()) === 'never') return { ok: false, error: 'čitanje kalendara je isključeno' };
+  const id = typeof params.id === 'string' ? params.id : '';
+  const start = typeof params.start === 'string' ? Date.parse(params.start) : NaN;
+  if (id.length === 0 || Number.isNaN(start)) return { ok: false, error: 'neispravan događaj' };
+
+  const calendars = await deps.listCalendars();
+  const ids = includedCalendarIds(calendars, await deps.exclude());
+  if (ids.length === 0) return { ok: false, error: 'događaj nije pronađen' };
+  const find = async () =>
+    (await deps.getEvents(ids, new Date(start - DAY_MS), new Date(start + DAY_MS))).find(
+      (e) => e.id === id && new Date(e.startDate).getTime() === start
+    );
+  const event = await find();
+  const safe = event ? toSafeEvent(event, new Map(calendars.map((c) => [c.id, c.title]))) : null;
+  if (!event || !safe) return { ok: false, error: 'događaj nije pronađen' };
+  if (calendars.find((c) => c.id === event.calendarId)?.allowsModifications !== true) {
+    return { ok: false, error: 'kalendar je samo za čitanje' };
+  }
+  if (remove) {
+    await deps.deleteEvent({ ...event, id });
+    // Telefon ne javlja uvijek grešku, pa se provjerava da događaja više nema.
+    if (await find()) return { ok: false, error: 'događaj nije obrisan' };
+  }
+  return { ok: true, events: [safe] };
 }

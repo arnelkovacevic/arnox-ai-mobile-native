@@ -7,17 +7,31 @@ For installation and first run, see [SETUP.md](SETUP.md).
 
 - **App** (`app/`): Expo SDK 58, expo-router, local SQLite cache with a sync queue, react-native-svg for icons.
 - **Server** (`server/`): Node 22, `node:http`, `node:sqlite`. Accounts, history, projects and attachments live in local databases. The server talks to Ollama on `127.0.0.1` only.
-- **Optional services:** whisper.cpp (voice, macOS), Gmail and calendar connectors (OAuth), OpenRouter (cloud models).
+- **Optional services:** whisper.cpp (voice, macOS), Gmail and calendar connectors (OAuth), cloud model providers (the user's own API key).
 
 ## Models
 
-- **Local models** come from Ollama. The server lists them with capabilities (tools, vision, thinking).
-- **Cloud models** use the prefix `openrouter:` followed by the OpenRouter model id. They are listed in the app with a provider field (`ollama` or `openrouter`).
+- **Local models** come from Ollama. The server lists them with capabilities (tools, vision, thinking). `/models` returns only these.
+- **Cloud models** use a prefix: `openrouter:`, `gemini:`, `anthropic:`, `openai:`, `deepseek:`, `kimi:`, `mistral:`, followed by the provider's model id.
+- **Keys are per user.** The phone stores the key and the selected models in secure storage, per logged-in account. On the server path the key arrives in the `X-Cloud-Key` header, is used for that request only, and is never stored or logged. The server has no cloud keys of its own.
 - **Two paths for cloud chat:**
   - *Server path:* used when tools are on and the server is reachable. Tools run on the server.
-  - *Direct path:* used when a key is saved on the phone and tools are off or the server is unreachable. The request goes from the phone straight to OpenRouter, without tools.
-- The OpenRouter key and the selected models are stored on the phone per logged-in account.
+  - *Direct path:* used when a key is saved on the phone and tools are off or the server is unreachable. The request goes from the phone straight to the provider, without tools.
 - Replies from the direct path are saved locally and queued for sync to the server.
+
+## Adding a cloud provider
+
+1. Server: add `server/src/<provider>.ts` implementing `CloudClient` (Ollama-style chunks, tool calls included), add the prefix in `openrouter.ts`, and select it in `cloud-clients.ts`.
+2. App: add `storage/<provider>.ts`, `api/<provider>-models.ts`, `app/settings/<provider>.tsx`, an entry in `connections/cloud-config.ts` and `connections/providers.ts`, the direct path in `api/openrouter-chat.ts`, and an icon.
+3. Add texts to all four languages (bs, it, en, de) and tests on both sides.
+
+## Errors
+
+The server answers with codes such as `cloud_no_key`, `cloud_bad_key`, `cloud_no_credit`, `cloud_rate_limited`, `cloud_model_missing`, `cloud_unreachable` and `cloud_error`; the app translates them. A new code must also be listed in `toErrorCode` in `app/src/api/chat.ts`. The server log line is `CHAT_ERROR <reason> status=<n> provider=<name>`, without message content or keys.
+
+## Tool permissions
+
+All tools share one permission window (`app/src/components/tool-confirm.tsx`, logic in `app/src/chat/tool-confirm.ts`). No argument is hidden from the user, and destructive actions have a red approve button.
 
 ## Configuration (names only, no values)
 
@@ -28,9 +42,8 @@ Server (`server/.env`, see `server/.env.example`):
 | `SERVER_TOKEN` | Bearer token for the app (required) |
 | `HOST`, `PORT` | Listen address and port |
 | `OWNER_EMAIL` | Owner account (cannot be deleted from the command line) |
-| `OPENROUTER_API_KEY` | Key used by the server for cloud models with tools |
 | `OPENROUTER_BASE_URL` | Optional, defaults to the OpenRouter API |
-| `OPENROUTER_MODELS` | Comma-separated list, each item `id` or `id=Display name` |
+| `BRAVE_API_KEY` | Optional, Brave web search |
 | `RATE_LIMIT_PER_MINUTE` | Requests per minute per client (default 60) |
 | `CREDENTIALS_MASTER_KEY` | Encrypts stored connector tokens (Gmail) |
 
@@ -67,13 +80,15 @@ Repository guard: `npm run setup:hooks` once after cloning, then `npm run check:
 
 - Cloud models receive the conversation text and the tool results that the server or the phone sends. This is stated in the app.
 - Keys are never written to the repository, to logs or to API responses.
-- Each account has its own OpenRouter key and model selection on the phone.
+- Each account has its own keys and model selection on the phone. The server owner gets no exception.
 - Tools are available for cloud models only through the server.
 
 ## Open items
 
-- Verify on a phone that the direct path, sync of direct chats and the offline behaviour work end to end.
+- The OpenAI, DeepSeek, Kimi and Mistral integrations are covered by tests with mocked responses, but have not been run against the real APIs.
+- Verify on a phone: the grouped model picker, connection switches, error messages, the direct path and offline sync.
+- Images are not sent to cloud models.
+- Web search uses the server's Brave key for all users.
 - Web reading is a recommendation to the model. Making it mandatory would make answers slower.
-- The name shown for a cloud model comes from the server when it is reachable; without the server the OpenRouter name is shown.
 - EAS cloud builds need the `EXPO_OWNER` and `EAS_PROJECT_ID` variables defined for the preview profile. Local APK builds work.
 - Windows and Linux have not been tested. iOS has been tested for the app only.

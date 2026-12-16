@@ -21,7 +21,8 @@ import { shouldFlushPartial } from './jobs/flush.js';
 import { ToolSettingsStore, parseToolSettingsBody } from './tools/settings.js';
 import { WEB_FREE_PER_MONTH, type WebUsage } from './tools/web-usage.js';
 import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama.js';
-import { CloudHttpError, cloudModelId, isCloudModel, type CloudClient } from './openrouter.js';
+import { cloudKeyFrom, type CloudClientFactory } from './cloud-clients.js';
+import { CloudHttpError, CloudUnsupportedError, isCloudModel, providerName } from './openrouter.js';
 import { validateChatBody, writeComment, writeSse } from './chat.js';
 import { defaultTools, findTool, type Tool, type ToolResult } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
@@ -65,8 +66,8 @@ import { ProjectsStore } from './projects/store.js';
 export interface AppDeps {
   config: ServerConfig;
   ollama: OllamaClient;
-  // Cloud modeli (OpenRouter). Undefined = nema ključa, cloud modeli su isključeni.
-  cloud?: CloudClient;
+  // Cloud modeli: klijent se pravi po zahtjevu, s ključem korisnika (nikad s ključem servera).
+  cloudClient?: CloudClientFactory;
   log?: (line: string) => void;
   // Interval srca (ms) za SSE i najduže čekanje na sljedeći token (za testove se može skratiti).
   heartbeatMs?: number;
@@ -107,6 +108,9 @@ export interface AppDeps {
 // Najviše koraka alata po odgovoru.
 // Sigurnosna granica protiv beskonačne petlje (ne ograničava normalan rad): 20 krugova alata po odgovoru.
 export const MAX_TOOL_STEPS = 20;
+// Poziv alata iz jednog koraka modela; `extra` je dodatak cloud modela koji se vraća uz poziv.
+type StepCall = { name: string; arguments: unknown; extra?: unknown };
+
 // Cloud modeli: manje koraka alata (u testu model je ponavljao pretragu do limita).
 export const CLOUD_MAX_TOOL_STEPS = 20;
 
@@ -350,12 +354,12 @@ function parseConversationPatch(body: unknown): ConversationPatch | null {
 
 export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResponse) => void {
   const { config, ollama } = deps;
-  // Model sa prefiksom "openrouter:" ide na OpenRouter, ostali na Ollamu (samo loopback).
+  // Cloud model (prefiks provajdera) ide na provajdera s ključem korisnika, ostali na Ollamu (samo loopback).
   // Bez ključa cloud model ne može da se pozove: greška se vraća kao obična greška odgovora.
-  function chatClientFor(model: string): Pick<OllamaClient, 'chatStream'> {
+  function chatClientFor(model: string, cloudKey: string): Pick<OllamaClient, 'chatStream'> {
     if (!isCloudModel(model)) return ollama;
-    if (!deps.cloud) throw new Error('cloud_unavailable');
-    return deps.cloud;
+    if (cloudKey === '' || !deps.cloudClient) throw new Error('cloud_no_key');
+    return deps.cloudClient(model, cloudKey);
   }
   // Stanje Maca za ekran Sistem i motor (prati CPU između zahtjeva).
   const systemSampler = deps.systemSampler ?? createSystemSampler();
@@ -447,13 +451,14 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   }
 
   // Postavke alata (Postavke → Alati): GET i PUT vlastitog korisnika.
-  // Potrošnja pretrage: samo brojevi (mjesec, broj poziva, besplatni dio). Nema ključa, upita ni korisnika.
+  // Potrošnja pretrage: samo brojevi i datumi (mjesec, broj poziva, besplatni dio, početak brojanja). Nema ključa, upita ni korisnika.
   async function handleWebUsage(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>): Promise<number> {
     req.resume();
     if (req.method !== 'GET') return reply(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET', ...cors });
     if (!deps.webUsage) return reply(res, 503, { error: 'web_usage_disabled' }, cors);
     const s = deps.webUsage.snapshot();
-    return reply(res, 200, { month: s.month, searches: s.searches, free: WEB_FREE_PER_MONTH }, cors);
+    // Bez poziva u mjesecu prikazuje se prvi dan mjeseca (brojanje kreće od njega).
+    return reply(res, 200, { month: s.month, searches: s.searches, free: WEB_FREE_PER_MONTH, since: s.since ?? `${s.month}-01` }, cors);
   }
 
   async function handleToolSettings(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
@@ -685,6 +690,8 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     const webOn = toolsOn && allowed.some((t) => t.name === 'web_search');
     // Samo zapis o uključenosti (bez sadržaja poruke): da se vidi zašto alat nije pozvan.
     log(`CHAT tools=${toolsOn ? 'on' : 'off'} web=${webOn ? 'on' : 'off'}`);
+    // Ključ korisnika za cloud model: živi samo dok traje ovaj zahtjev i ne loguje se.
+    const cloudKey = cloudKeyFrom(req.headers['x-cloud-key']);
     if (toolsOn) {
       const c = await modelCaps(body.model);
       if (!c.ok) return reply(res, c.status, { error: c.error, model: body.model }, cors);
@@ -777,7 +784,10 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           'Zatim odmah pozovi list_events, find_free_time ili create_event. Ne pitaj korisnika za datum, raspon ni radno vrijeme. ' +
           'Ako raspon nije naveden, uzmi DANAS i cijeli dan 00:00–24:00. Odgovori kratko, sa naslovima i vremenima iz rezultata. ' +
           'NIKAD ne reci da je događaj ili podsjetnik kreiran, upisan ili dodan ako nisi dobio uspješan rezultat alata create_event ili create_reminder. ' +
-          'Ako alat nije pozvan ili je vratio grešku, reci korisniku da nije upisano, nikad da jeste.',
+          'Ako alat nije pozvan ili je vratio grešku, reci korisniku da nije upisano, nikad da jeste.' +
+          (allowed.some((t) => t.name === 'delete_event')
+            ? ' Za brisanje događaja PRVO pozovi list_events, pa delete_event s poljima id i start tog događaja. Ne reci da je obrisan ako delete_event nije uspio.'
+            : ''),
       });
     }
     // Jezik odgovora: uputa tik pred poslednju poruku korisnika (za sve modele, sa alatima i bez njih).
@@ -859,7 +869,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       deps.accounts?.setJobMessage(jobId, assistantId);
     }
 
-    async function runStep(holdText: boolean): Promise<{ text: string; calls: { name: string; arguments: unknown }[]; done: boolean; meta: Record<string, unknown> | null }> {
+    async function runStep(holdText: boolean): Promise<{ text: string; calls: StepCall[]; done: boolean; meta: Record<string, unknown> | null }> {
       // Tekst koji počinje sa { ili ` zadržava se dok se ne zna da li je to poziv alata (ne prikazuje se JSON).
       // holdText: aktuelno pitanje bez izvora nije potvrđeno, pa se tekst ne šalje klijentu dok se ne provjeri.
       let held = '';
@@ -867,14 +877,14 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       // Statusna linija: model razmišlja (samo kategorija, bez sadržaja).
       writeSse(res, 'status', thinkingStatus());
       armIdle();
-      const stream = await chatClientFor(body.model).chatStream(
+      const stream = await chatClientFor(body.model, cloudKey).chatStream(
         // Kontekst i dužina odgovora: zadane vrijednosti modela su premale za web rezultate (odgovor bi se presjekao).
         { model: body.model, messages, options: { ...CHAT_OPTIONS, ...body.options }, think: body.think ?? false, tools: toolSchemas },
         controller.signal
       );
       const started = Date.now();
       let text = '';
-      const calls: { name: string; arguments: unknown }[] = [];
+      const calls: StepCall[] = [];
       for await (const chunk of stream) {
         armIdle();
         if (chunk.error) throw new Error('ollama_error');
@@ -900,7 +910,11 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           }
         }
         for (const call of chunk.message?.tool_calls ?? []) {
-          calls.push({ name: String(call.function?.name ?? ''), arguments: call.function?.arguments });
+          calls.push({
+            name: String(call.function?.name ?? ''),
+            arguments: call.function?.arguments,
+            ...(call.extra_content !== undefined ? { extra: call.extra_content } : {}),
+          });
         }
         if (chunk.done) {
           // Samo metrike, bez sadržaja. Trajanja iz Ollame su u nanosekundama.
@@ -962,7 +976,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       const currentQuestion = isCurrentQuestion(lastUserText);
       // Pretraga prije modela: na "Uvijek" aktuelno pitanje ide na web bez obzira na to da li model zove alat.
       // Prvi krug je zadat kao poziv alata web_search (upit = tekst korisnika, skraćen na dužinu alata); model se tad ne zove.
-      let forcedCalls: { name: string; arguments: unknown }[] | null =
+      let forcedCalls: StepCall[] | null =
         webOn && (deps.toolSettings?.get(user.id).web_access ?? 'ask') === 'always' && currentQuestion && lastUserText.trim() !== ''
           ? [{ name: 'web_search', arguments: { query: lastUserText.trim().slice(0, 200) } }]
           : null;
@@ -1013,7 +1027,10 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         messages.push({
           role: 'assistant',
           content: step.text,
-          tool_calls: step.calls.map((c) => ({ function: { name: c.name, arguments: c.arguments } })),
+          tool_calls: step.calls.map((c) => ({
+            function: { name: c.name, arguments: c.arguments },
+            ...(c.extra !== undefined ? { extra_content: c.extra } : {}),
+          })),
         });
         for (const call of step.calls) {
           const id = randomUUID();
@@ -1038,11 +1055,20 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
             result = { ok: false, error: 'unknown_tool' };
           } else {
             let approved = true;
+            let unavailable: string | null = null;
             if (tool.requiresConfirmation) {
-              writeSse(res, 'confirm_required', { id, name: call.name, arguments: args });
-              approved = await confirms.wait(id);
+              // Stvarni podaci (predmet maila, naslov događaja) za prozor potvrde. Greška pregleda ne ruši odgovor.
+              const preview = tool.preview ? await tool.preview(args).catch(() => null) : null;
+              if (preview && !preview.ok) {
+                unavailable = preview.error;
+              } else {
+                writeSse(res, 'confirm_required', { id, name: call.name, arguments: args, preview: preview?.info });
+                approved = await confirms.wait(id);
+              }
             }
-            if (!approved) {
+            if (unavailable !== null) {
+              result = { ok: false, error: unavailable };
+            } else if (!approved) {
               result = { ok: false, error: 'rejected' };
             } else {
               try {
@@ -1055,7 +1081,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           // Pamte se samo uspješni pozivi: neispravan poziv model može da ispravi i ponovi.
           if (!previous && result.ok) seenCalls.set(key, { repeats: 0, result });
           if (result.ok && (call.name === 'now' || VERIFYING_TOOL_NAMES.includes(call.name))) verifiedByTool = true;
-          if (result.ok && (call.name === 'create_event' || call.name === 'create_reminder')) actionVerified = true;
+          if (result.ok && (call.name === 'create_event' || call.name === 'create_reminder' || call.name === 'delete_event')) actionVerified = true;
           // Izvori dobijaju redne brojeve kroz cijeli odgovor; isti brojevi idu i modelu i klijentu.
           const numbered =
             result.ok && result.sources
@@ -1098,7 +1124,11 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       }
     } catch (err) {
       // Dijagnostika bez sadržaja: samo naziv greške i HTTP status (ako postoji).
-      if (err instanceof Error) log(`CHAT_ERROR ${err.name} ${err instanceof CloudHttpError ? err.status : '-'}`);
+      if (err instanceof Error) {
+        // Bez sadržaja i bez ključa: naziv greške, HTTP status, provajder i (samo naši) kratki kodovi.
+        const reason = err.message === 'cloud_no_key' || err.message === 'ollama_error' ? err.message : err.name;
+        log(`CHAT_ERROR ${reason} status=${err instanceof CloudHttpError ? err.status : '-'} provider=${isCloudModel(body.model) ? providerName(body.model) : 'ollama'}`);
+      }
       if (timedOut) {
         writeSse(res, 'error', { code: 'timeout' });
       } else if (controller.signal.aborted) {
@@ -1110,7 +1140,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         writeSse(res, 'error', { code: 'ollama_error' });
       } else if (err instanceof CloudHttpError) {
         // Greška OpenRoutera (npr. 429 = limit besplatnog modela), a ne Ollama.
-        writeSse(res, 'error', { code: err.status === 429 ? 'cloud_rate_limited' : 'server_error' });
+        const codes: Record<number, string> = { 401: 'cloud_bad_key', 402: 'cloud_no_credit', 403: 'cloud_bad_key', 404: 'cloud_model_missing', 429: 'cloud_rate_limited' };
+        writeSse(res, 'error', { code: codes[err.status] ?? 'cloud_error', params: { name: providerName(body.model), status: String(err.status) } });
+      } else if (err instanceof Error && err.message === 'cloud_no_key') {
+        writeSse(res, 'error', { code: 'cloud_no_key', params: { name: providerName(body.model) } });
+      } else if (err instanceof CloudUnsupportedError) {
+        writeSse(res, 'error', { code: 'cloud_no_images' });
+      } else if (isCloudModel(body.model)) {
+        // Provajder nije dostupan sa servera, ili je prekinuo tok greškom.
+        writeSse(res, 'error', { code: err instanceof Error && err.message === 'ollama_error' ? 'cloud_error' : 'cloud_unreachable', params: { name: providerName(body.model), status: '-' } });
       } else {
         writeSse(res, 'error', { code: 'ollama_unavailable' });
       }
@@ -2028,25 +2066,6 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
           supports_audio: caps.includes('audio'),
           capabilities_known: known,
         });
-      }
-      // Cloud modeli iz OPENROUTER_MODELS: samo ako postoji ključ. Bez slika, alata i razmišljanja.
-      if (deps.cloud) {
-        for (const id of config.openrouterModels) {
-          models.push({
-            name: cloudModelId(id),
-            provider: 'openrouter',
-            // Ime za prikaz (iz OPENROUTER_MODELS "id=Ime"); id se šalje modelu, ime samo prikazuje.
-            display_name: config.openrouterLabels[id] ?? null,
-            parameter_size: null,
-            quantization_level: null,
-            // Alati su dozvoljeni i za cloud modele (svjesna odluka: rezultati alata odlaze na OpenRouter).
-            supports_tools: true,
-            supports_vision: false,
-            supports_thinking: false,
-            supports_audio: false,
-            capabilities_known: true,
-          });
-        }
       }
       return reply(res, 200, { models }, cors);
     }

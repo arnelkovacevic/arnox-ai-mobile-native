@@ -1,4 +1,4 @@
-// Ekran "Kalendar" (konektor, samo iOS i Android): dozvole za čitanje i pisanje, zadani kalendar za pisanje
+// Ekran "Kalendar" (konektor, samo iOS i Android): dozvole za čitanje, pisanje i brisanje, zadani kalendar za pisanje
 // i lista kalendara sa telefona po nalogu. Postavke se čuvaju na serveru odmah; događaji ostaju na telefonu.
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform, ScrollView, Text, View } from 'react-native';
@@ -74,7 +74,7 @@ export default function CalendarScreen() {
     }
   };
 
-  const setMode = (key: 'read_mode' | 'write_mode', mode: CalendarMode) => {
+  const setMode = (key: 'read_mode' | 'write_mode' | 'delete_mode', mode: CalendarMode) => {
     if (!state) return;
     void persist({ ...state, settings: { ...state.settings, [key]: mode } });
   };
@@ -144,6 +144,19 @@ export default function CalendarScreen() {
                   right={state.settings.write_mode === m ? check : undefined}
                   chevron={false}
                   onPress={() => setMode('write_mode', m)}
+                  last={i === MODES.length - 1}
+                />
+              ))}
+            </Section>
+
+            <Section title={t('calDeleteAccess')} footer={t('calDeleteHint')}>
+              {MODES.map((m, i) => (
+                <Row
+                  key={`d-${m}`}
+                  label={t(MODE_KEY[m])}
+                  right={state.settings.delete_mode === m ? check : undefined}
+                  chevron={false}
+                  onPress={() => setMode('delete_mode', m)}
                   last={i === MODES.length - 1}
                 />
               ))}

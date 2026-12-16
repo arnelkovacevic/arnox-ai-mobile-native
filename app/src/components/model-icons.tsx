@@ -1,6 +1,7 @@
 // Ikone modela: službeni SVG iz reference/screenshots/gemma.svg i qwen.svg (viewBox 0 0 24 24), pretvoreni u komponente.
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import type { ModelIconKind } from '@/chat/model-icon';
+import { ProviderIcon } from './provider-icon';
 
 export function GemmaIcon({ size = 22 }: { size?: number }) {
   return (
@@ -52,5 +53,11 @@ export function NvidiaIcon({ size = 22 }: { size?: number }) {
 export function ModelIcon({ kind, size = 22 }: { kind: ModelIconKind; size?: number }) {
   if (kind === 'gemma') return <GemmaIcon size={Math.round(size * GEMMA_SCALE)} />;
   if (kind === 'qwen') return <QwenIcon size={Math.round(size * QWEN_SCALE)} />;
+  if (kind === 'mistral') return <ProviderIcon icon="mistral" size={size} color="#FA520F" />;
+  if (kind === 'kimi') return <ProviderIcon icon="kimi" size={size} color="#1783FF" />;
+  if (kind === 'deepseek') return <ProviderIcon icon="deepseek" size={size} color="#4D6BFE" />;
+  if (kind === 'gpt') return <ProviderIcon icon="openai" size={size} color="#10A37F" />;
+  if (kind === 'claude') return <ProviderIcon icon="anthropic" size={size} color="#D97757" />;
+  if (kind === 'gemini') return <ProviderIcon icon="gemini" size={size} color="#3186FF" />;
   return <NvidiaIcon size={size} />;
 }

@@ -35,6 +35,9 @@ interface ConfirmOptions {
   confirmText: string;
   cancelText: string;
   destructive?: boolean;
+  // Opciono: element iznad naslova (npr. ikona) i vlastiti sadržaj ispod poruke.
+  header?: ReactNode;
+  content?: ReactNode;
 }
 interface PromptOptions {
   title: string;
@@ -142,10 +145,12 @@ export function AppOverlays({ children }: { children: ReactNode }) {
               <Pressable style={styles.dialog} onPress={() => {}}>
                 {dialog && (
                   <>
+                    {dialog.kind === 'confirm' ? dialog.options.header : null}
                     <Text style={styles.dialogTitle}>{dialog.options.title}</Text>
                     {dialog.options.message ? (
                       <Text style={styles.dialogMessage}>{dialog.options.message}</Text>
                     ) : null}
+                    {dialog.kind === 'confirm' ? dialog.options.content : null}
                     {dialog.kind === 'prompt' && (
                       <TextInput
                         autoFocus

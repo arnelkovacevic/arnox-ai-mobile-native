@@ -1,9 +1,11 @@
-// Modal Model: lista modela sa servera (oznake "alati" i "razmišljanje") i, za trenutni model,
+// Modal Model: lokalni modeli sa servera i cloud modeli uključenih veza (po provajderima), i, za trenutni model,
 // zasebna sekcija Razmišljanje (samo ako model to podržava).
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { fetchModels, phoneCloudModels, withPhoneCloud, type ModelsResult } from '@/api/models';
-import { loadModelNames, loadSelectedModels } from '@/storage/openrouter';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { fetchModels, withPhoneCloud, type ModelsResult } from '@/api/models';
+import { loadPhoneCloudGroups, type CloudGroup } from '@/chat/phone-cloud';
+import { CloudModelList } from '@/components/cloud-model-list';
+import { cloudUpstream } from '@/api/openrouter-chat';
 import { ModelTabs } from '@/components/model-tabs';
 import { Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n } from '@/i18n';
@@ -33,27 +35,36 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
   // Pri svakom otvaranju: resetuj stanje (obrazac za promjenu propsa, bez sinhronog setState u efektu).
   // Kartica: lokalni (download) ili cloud (oblak). Pri otvaranju se bira kartica trenutnog modela.
   const [tab, setTab] = useState<'local' | 'cloud'>('local');
+  const [groups, setGroups] = useState<CloudGroup[]>([]);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
     if (visible) {
       setState({ loading: true, result: null });
-      setTab(model.startsWith('openrouter:') ? 'cloud' : 'local');
+      setTab(cloudUpstream(model) !== null ? 'cloud' : 'local');
     }
   }
 
   useEffect(() => {
     if (!visible) return;
+    // Tastatura se zatvara, da modal ima cijeli ekran.
+    Keyboard.dismiss();
     let cancelled = false;
     (async () => {
       const serverUrl = getServerUrl();
       const token = await loadToken().catch(() => null);
-      // Cloud modeli izabrani na telefonu se prikazuju odmah, pa se lista sa servera dodaje kad stigne.
-      const phone = phoneCloudModels(await loadSelectedModels(), await loadModelNames());
-      if (!cancelled) setState({ loading: serverUrl !== null && token !== null, result: withPhoneCloud({ ok: false, code: 'unreachable' }, phone) });
+      // Cloud modeli uključenih veza se prikazuju odmah; lista lokalnih stiže sa servera.
+      const cloud = await loadPhoneCloudGroups();
+      const phone = cloud.flatMap((g) => g.models);
+      if (!cancelled) {
+        setGroups(cloud);
+        setState({ loading: serverUrl !== null && token !== null, result: null });
+      }
       const result: ModelsResult =
         serverUrl && token ? await fetchModels(serverUrl, token) : { ok: false, code: 'unreachable' };
-      if (!cancelled) setState({ loading: false, result: withPhoneCloud(result, phone) });
+      // withPhoneCloud pamti i imena cloud modela za prikaz u razgovoru.
+      withPhoneCloud(result, phone);
+      if (!cancelled) setState({ loading: false, result });
     })();
     return () => {
       cancelled = true;
@@ -61,7 +72,7 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
   }, [visible]);
 
   const all = state.result?.ok ? state.result.models : [];
-  const models = all.filter((m) => (tab === 'cloud') === (m.provider === 'openrouter'));
+  const models = tab === 'local' ? all.filter((m) => m.provider === 'ollama') : [];
 
   return (
     <CenteredDialog visible={visible} title={t('modelSheetTitle')} onClose={onClose}>
@@ -70,9 +81,11 @@ export function ModelSheet({ visible, onClose, model, supportsThinking, thinking
       {!state.loading && tab === 'local' && state.result && !state.result.ok ? (
         <Text style={[styles.hint, { color: colors.danger }]}>{t('modelsError')}</Text>
       ) : null}
-      {!state.loading && models.length === 0 && (tab === 'cloud' || state.result?.ok) ? (
-        <Text style={styles.hint}>{tab === 'cloud' ? t('noAvailableModels') : t('noModels')}</Text>
+      {tab === 'local' && !state.loading && models.length === 0 && state.result?.ok ? (
+        <Text style={styles.hint}>{t('noModels')}</Text>
       ) : null}
+      {tab === 'cloud' && !state.loading && groups.length === 0 ? <Text style={styles.hint}>{t('noAvailableModels')}</Text> : null}
+      {tab === 'cloud' ? <CloudModelList groups={groups} selected={model} onSelect={onSelectModel} /> : null}
       {models.length > 0 ? (
         <View style={styles.group}>
           {models.map((m) => {

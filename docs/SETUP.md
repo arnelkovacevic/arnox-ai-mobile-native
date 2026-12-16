@@ -1,7 +1,8 @@
 # Setup guide: self-hosting ArnoxAI-Mob
 
 This guide runs the server on your own computer and connects the mobile app to it.
-Traffic goes over a private network (Tailscale), and the model runs locally through Ollama.
+Traffic goes over a private network (Tailscale), and models run locally through Ollama.
+Cloud models are optional (section 9).
 
 ## ⚠️ Platform support
 
@@ -86,7 +87,10 @@ Optional values:
 | `PUBLIC_SERVER_URL` | To show a pairing QR code in the app, for example `http://203.0.113.10:8787`. |
 | `CREDENTIALS_MASTER_KEY` | Only for Gmail. Generate it with `openssl rand -base64 32`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for Gmail. Create them in Google Cloud Console. |
-| `VOICE_WHISPER_BIN`, `VOICE_MODEL_PATH` | Only for voice input (see section 6). |
+| `VOICE_WHISPER_BIN`, `VOICE_MODEL_PATH` | Only for voice input (see section 10). |
+| `BRAVE_API_KEY` | Only for Brave web search (see section 10). |
+
+Cloud model keys do **not** go into `server/.env`. Every user adds their own key in the app (section 9).
 
 Keep `server/.env` private. It is ignored by git, so it will not be uploaded. Do not paste its
 values into chats, issues or commits.
@@ -159,7 +163,50 @@ Enter the e-mail and password you created in section 4. After that, pick a model
 
 If no models appear, check that Ollama is running and that you pulled a model (section 1).
 
-## 9. Optional features
+## 9. Cloud models (optional)
+
+You can use cloud models next to your local ones. Each account uses its **own** API key, including
+the owner. No server setting is needed.
+
+| Provider | Where to create the key |
+|---|---|
+| OpenRouter | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| Google Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| Anthropic | [console.anthropic.com](https://console.anthropic.com) |
+| OpenAI | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| DeepSeek | [platform.deepseek.com](https://platform.deepseek.com) |
+| Kimi | [platform.moonshot.ai](https://platform.moonshot.ai) |
+| Mistral AI | [console.mistral.ai](https://console.mistral.ai) |
+
+A chat subscription (for example ChatGPT Plus or Claude Pro) is not an API key and does not work here.
+Usage is billed by the provider. Check its current prices and free limits before you start.
+
+In the app:
+
+1. Open **Settings → Connections** and choose a provider.
+2. Paste your API key and save it.
+3. Load the model list and select the models you want.
+4. Keep the connection switched **on**.
+
+The models then appear under **Cloud** in the model picker and in the Hub, grouped by provider.
+A connection that is switched off, or has no key, is hidden. Removing the key also removes the model
+selection from the phone.
+
+**How requests travel:**
+
+| Situation | Path | Tools |
+|---|---|---|
+| Tools on and server reachable | Phone → your server → provider | ✅ |
+| Tools off, or server unreachable | Phone → provider directly | ❌ |
+
+The key is stored in the phone's secure storage. On the server path it is sent with the request and is
+not stored or logged. Images are not sent to cloud models yet.
+
+## 10. Optional features
+
+**Web search:** without any setting the server uses DuckDuckGo. For Brave Search, set `BRAVE_API_KEY`
+in `server/.env` and restart the server. The key belongs to the server, so all users share its quota.
+Details: [brave-pretraga.md](brave-pretraga.md) (in Bosnian).
 
 **Voice input (macOS):**
 
@@ -172,9 +219,13 @@ If no models appear, check that Ollama is running and that you pulled a model (s
 
 1. Create an OAuth client in Google Cloud Console and put its ID and secret in `server/.env`.
 2. Set `CREDENTIALS_MASTER_KEY`. Without it, Gmail stays disabled and the rest works.
-3. Connect your account with `npm run gmail:connect` and follow the prompts.
+3. Connect your account with `npm run gmail:connect -- <email of the account in the app>` and follow the prompts.
 
-## 10. Build an Android APK (optional)
+**Tool permissions:** in the app, each tool can be set to never, ask every time, or always. When it asks,
+the window shows what will run. Deleting calendar events has its own setting and removes one
+occurrence at a time.
+
+## 11. Build an Android APK (optional)
 
 Building uses [EAS](https://expo.dev) and requires an Expo account. The owner and project ID are
 not stored in the repository. Set them before building:
@@ -189,6 +240,17 @@ npx eas-cli build --platform android --profile preview
 `app/app.config.js` reads these two values. Without them, the placeholder values in `app/app.json`
 are used, and the build will not succeed until you set them.
 
+## Updating
+
+```sh
+git pull
+cd server && npm install && npm run build
+cd ../app && npm install
+```
+
+Restart the server after updating. An app installed from an older APK cannot use cloud models through
+the server, so build a new APK.
+
 ## Troubleshooting
 
 | Problem | What to check |
@@ -197,6 +259,10 @@ are used, and the build will not succeed until you set them.
 | Phone cannot reach the server | `HOST` must be your Tailscale address, not `127.0.0.1`. Tailscale must be connected on both devices. |
 | Expo Go cannot load the app | Use `REACT_NATIVE_PACKAGER_HOSTNAME=<Tailscale address> npx expo start` (section 6). |
 | No models in the app | Ollama must be running, and at least one model must be pulled (`ollama list`). |
+| "Server is unreachable" in the chat | The Mac is awake, the server is running, and Tailscale is connected on both devices. |
+| "No API key for this model" or "connection is off" | **Settings → Connections**: add the key and switch the connection on. |
+| "The provider rejected your API key" | Create a new key at the provider and save it again. |
+| "No credit left" or "limit reached" | Add credit at the provider, wait, or choose another model. |
 | Login fails | Use the e-mail and password from `npm run user:create`. Check the account with `npm run user:list`. |
 | Voice fails | Check `VOICE_WHISPER_BIN` and `VOICE_MODEL_PATH`. Voice works on macOS only. |
 | Account deletion refused | `OWNER_EMAIL` is not set, or the account is the owner account. |

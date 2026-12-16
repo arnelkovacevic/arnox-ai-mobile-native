@@ -44,14 +44,16 @@ import {
   updateMessageContent,
 } from '@/db/conversations';
 import { fetchModels, serverReachable } from '@/api/models';
-import { cloudUpstream, OpenRouterChatError, streamOpenRouter } from '@/api/openrouter-chat';
-import { loadOpenRouterKey } from '@/storage/openrouter';
+import { cloudProvider, cloudUpstream, OpenRouterChatError, streamOpenRouter } from '@/api/openrouter-chat';
 import { loadToken } from '@/storage/token';
 import { imageFileName } from '@/attachments/image-name';
 import { getModel, getServerUrl } from '@/storage/settings';
 import { useI18n } from '@/i18n';
 import type { Message, ToolView } from '@/utils/interfaces';
 import { buildHistory, errorKeyFor } from './history';
+import { cloudErrorCode } from './cloud-error';
+import { cloudState } from './phone-cloud';
+import { cloudConfig } from '@/connections/cloud-config';
 import { buildRequestInfo, editTarget, regenerateTarget, type PlainMessage } from './plan';
 import { CONTEXT_BUDGET_TOKENS, keptHistoryTokens } from './context';
 import { hapticDone, hapticStop } from '@/platform/feedback';
@@ -81,7 +83,7 @@ interface Options {
   onChatCreated: (id: number) => void;
   onNotice: (message: string, kind: 'info' | 'error') => void;
   // Potvrda za alat koji to traži (odgovara korisnik).
-  onConfirmRequest?: (name: string, args: unknown) => Promise<boolean>;
+  onConfirmRequest?: (name: string, args: unknown, preview?: Record<string, string | boolean>) => Promise<boolean>;
 }
 
 export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onConfirmRequest }: Options) {
@@ -339,10 +341,20 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       const assistantUuid = ids.conversationId && ids.userMessageId ? newUuid() : null;
       // Broj izbačenih starijih poruka (klijent + server), prijavljuje se ispod odgovora.
       let contextTrimmed = clientDropped;
-      // Cloud model sa ključem na telefonu ide direktno na OpenRouter (bez servera i bez Maca).
+      // Cloud model sa ključem na telefonu ide direktno provajderu (bez servera i bez Maca).
       const modelNow = modelRef.current;
       const upstream = cloudUpstream(modelNow);
-      const directKey = upstream !== null ? await loadOpenRouterKey().catch(() => null) : null;
+      const provider = cloudProvider(modelNow);
+      // Isključena veza ili veza bez ključa: ništa se ne šalje, poruka kaže zašto.
+      const config = provider !== null ? cloudConfig(provider) : null;
+      if (config) {
+        const state = await cloudState(config).catch(() => 'no_key' as const);
+        if (state !== 'on') {
+          onNotice(t(errorKeyFor(state === 'off' ? 'cloud_off' : 'cloud_no_key'), { name: config.name }), 'error');
+          return;
+        }
+      }
+      const directKey = config ? await config.store.loadKey().catch(() => null) : null;
       const serverUrl = getServerUrl() ?? '';
       if (!serverUrl && !directKey) {
         onNotice(t('serverNotConfigured'), 'error');
@@ -407,10 +419,16 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
         const wantsServer = toolsRef.current && supportsToolsRef.current && serverUrl !== '' && token !== null;
         const serverUp = wantsServer ? await serverReachable(serverUrl, token ?? '') : false;
         const useDirect = directKey !== null && upstream !== null && !serverUp;
+        // Alati su traženi, a server ne odgovara: odgovor ide direktno, i korisnik to mora znati.
+        if (useDirect && toolsRef.current && supportsToolsRef.current) {
+          console.warn(`[chat] server nedostupan, direktno bez alata (provider=${provider})`);
+          onNotice(t('noticeServerDownNoTools'), 'info');
+        }
         const result =
           useDirect && directKey
             ? {
                 outcome: await streamOpenRouter({
+                  provider: provider ?? 'openrouter',
                   apiKey: directKey,
                   model: upstream ?? '',
                   messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
@@ -423,6 +441,8 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
           serverUrl,
           token: token ?? '',
           model: modelRef.current,
+          // Cloud model preko servera (s alatima) koristi ključ ovog korisnika.
+          cloudKey: directKey ?? undefined,
           // Pretraga "uvijek" dodaje kratku uputu modelu (samo kad je pretraga aktivna).
           messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
           think: thinkingRef.current && supportsRef.current,
@@ -472,7 +492,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
               void respondToolConfirm(serverUrl, token ?? '', ev.id, false);
               return;
             }
-            void ask(ev.name, ev.arguments).then((ok) => respondToolConfirm(serverUrl, token ?? '', ev.id, ok));
+            void ask(ev.name, ev.arguments, ev.preview).then((ok) => respondToolConfirm(serverUrl, token ?? '', ev.id, ok));
           },
           signal: controller.signal,
           onToken: handleToken,
@@ -481,14 +501,15 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
         doneMeta = result.done;
       } catch (err) {
         outcome = 'error';
-        // Direktni cloud režim: limit OpenRoutera ima svoju poruku.
-        const code =
-          err instanceof ChatError
-            ? err.code
-            : err instanceof OpenRouterChatError && err.code === 'rate_limited'
-              ? 'cloud_rate_limited'
-              : 'network';
-        const params = err instanceof ChatError ? err.params : {};
+        const direct = err instanceof OpenRouterChatError ? err : null;
+        const code = err instanceof ChatError ? err.code : direct ? cloudErrorCode(direct.code) : 'network';
+        const params: Record<string, string> = {
+          ...(err instanceof ChatError ? err.params : {}),
+          ...(config ? { name: config.name } : {}),
+          ...(direct?.status ? { status: String(direct.status) } : {}),
+        };
+        // Zapis za razvoj: samo kod greške, provajder i status (nikad ključ ni sadržaj).
+        console.warn(`[chat] greška ${code} provider=${provider ?? 'lokalni'} status=${params.status ?? '-'}`);
         onNotice(t(errorKeyFor(code), params), 'error');
       } finally {
         // Ono što je stiglo do prekida ili greške se čuva kao odgovor.

@@ -87,7 +87,7 @@ export default function PersonalizeSettings() {
       <ScrollView contentContainerStyle={{ paddingTop: 6, paddingBottom: bottom + 24 }}>
         <Section>
           <Row label={t('personalizeTools')} icon="construct-outline" chevron onPress={() => router.push('/settings/tools')} />
-          <Row label={t('personalizeMemory')} icon="book-outline" disabled />
+          <Row label={t('personalizeMemory')} icon="book-outline" chevron onPress={() => router.push('/settings/archive')} />
           <Row label={t('personalizeTone')} icon="happy-outline" value={t('toneDefault')} disabled last />
         </Section>
 

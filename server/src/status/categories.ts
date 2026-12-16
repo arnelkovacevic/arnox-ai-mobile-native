@@ -29,6 +29,7 @@ export function categoryForTool(toolName: string, attachmentKind: string | null)
     case 'list_events':
     case 'find_free_time':
     case 'create_event':
+    case 'delete_event':
       return 'calendar';
     case 'list_reminders':
     case 'create_reminder':
