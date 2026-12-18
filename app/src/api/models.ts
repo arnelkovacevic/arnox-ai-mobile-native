@@ -116,13 +116,18 @@ function rememberLabels(models: { name: string; displayName: string | null }[]):
 export type ModelEntry = Extract<ModelsResult, { ok: true }>['models'][number];
 
 // Cloud modeli izabrani na telefonu (direktni režim): ime za prikaz iz sačuvanih naziva.
-export function phoneCloudModels(selected: string[], names: Record<string, string>, provider: Exclude<ModelProvider, 'ollama'> = 'openrouter'): ModelEntry[] {
+export function phoneCloudModels(
+  selected: string[],
+  names: Record<string, string>,
+  provider: Exclude<ModelProvider, 'ollama'> = 'openrouter',
+  vision: Record<string, boolean> = {}
+): ModelEntry[] {
   return selected.map((id) => ({
     name: `${provider}:${id}`,
     displayName: names[id] ?? null,
     provider,
     supportsTools: false,
-    supportsVision: false,
+    supportsVision: vision[id] === true,
     supportsThinking: false,
     supportsAudio: false,
   }));

@@ -1,10 +1,12 @@
 // Lista cloud modela po provajderima (za izbor modela i Hub): zaglavlje s ikonom i imenom provajdera,
 // ispod njegovi modeli u jednoj kartici.
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import type { CloudGroup } from '@/chat/phone-cloud';
 import { ModelGlyph } from '@/components/model-glyph';
 import { ProviderIcon } from '@/components/provider-icon';
 import { Radius, Type } from '@/constants/tokens';
+import { useI18n } from '@/i18n';
 import { useTheme } from '@/theme/theme';
 
 interface Props {
@@ -18,6 +20,7 @@ interface Props {
 
 export function CloudModelList({ groups, selected, onSelect, cardColor }: Props) {
   const { colors } = useTheme();
+  const { t } = useI18n();
   return (
     <View>
       {groups.map((group) => (
@@ -48,6 +51,9 @@ export function CloudModelList({ groups, selected, onSelect, cardColor }: Props)
                       <Text style={[styles.id, { color: colors.textSecondary }]} numberOfLines={1}>{id}</Text>
                     ) : null}
                   </View>
+                  {m.supportsVision ? (
+                    <Ionicons name="image-outline" size={17} color={colors.textSecondary} accessibilityLabel={t('modelTakesImages')} />
+                  ) : null}
                   {active ? <Text style={{ color: colors.accent, fontWeight: '700' }}>✓</Text> : null}
                 </Pressable>
               );

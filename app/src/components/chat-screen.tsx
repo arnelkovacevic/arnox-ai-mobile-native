@@ -28,6 +28,7 @@ import type { AttachmentRow, MessageMeta } from '@/db/conversations';
 import { useChat } from '@/chat/use-chat';
 import { conversationToMarkdown } from '@/chat/export';
 import { ChatMessage } from '@/components/chat-message';
+import { useSpeech, type SpeakProblem } from '@/speech/use-speech';
 import { PlanetMark } from '@/components/intro-planet';
 import { ImageViewerProvider } from '@/components/image-viewer';
 import { EdgeGlow } from '@/components/edge-glow';
@@ -167,6 +168,13 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
   );
 
   const chat = useChat({ chatId, projectId, onChatCreated, onNotice, onConfirmRequest });
+  // Čitanje odgovora naglas. Staje pri novom odgovoru, promjeni razgovora i izlasku s ekrana.
+  const onSpeechProblem = useCallback(
+    (problem: SpeakProblem) => onNotice(t(problem === 'no_voice' ? 'errNoVoice' : 'errSpeak'), 'error'),
+    [onNotice, t]
+  );
+  const speech = useSpeech(lang, onSpeechProblem);
+  const stopSpeech = speech.stop;
 
   // Dodavanje priloga: PDF, CSV ili XLSX, do 10 MB. Prilog pripada razgovoru (ne novom, još neposlanom).
   // Izbor se ne otvara iznad otvorenog prozora, dok je aplikacija u pozadini, niti dok je prethodni izbor u toku.
@@ -293,6 +301,9 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
   }, [plusOpen]);
   const [modelOpen, setModelOpen] = useState(false);
   const busy = phase !== 'idle';
+  useEffect(() => {
+    stopSpeech();
+  }, [busy, chatId, stopSpeech]);
   // Dok se postojeći razgovor učitava, nema "prazno stanje" (inače bi se nakratko pokazao novi chat).
   const loading = !chat.ready;
   const empty = !loading && messages.length === 0 && !busy;
@@ -359,6 +370,7 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
 
   // Akcije ispod odgovora modela.
   const onBotCopy = (message: Message) => void copyText(message.content);
+  const onBotSpeak = (message: Message) => void speech.toggle(String(message.id), message.content);
   const onBotRegenerate = () => void chat.regenerate();
   // Brisanje poruke uvijek traži potvrdu.
   const confirmDeleteMessage = async (id: number) => {
@@ -547,6 +559,8 @@ export function ChatScreen({ chatId, projectId = null }: Props) {
               isLastBot={item.role === 'bot' && item.id === lastBotId}
               onLongPress={onUserLongPress}
               onCopy={onBotCopy}
+              onSpeak={onBotSpeak}
+              speaking={item.id !== undefined && speech.speakingKey === String(item.id)}
               onRegenerate={onBotRegenerate}
               onDelete={onBotDelete}
               onMore={onBotMore}

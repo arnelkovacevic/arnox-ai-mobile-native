@@ -29,6 +29,7 @@ export interface ServerConfig {
   // Glas: snimak (base64 u JSON-u) do 8 MB, putanja do whisper.cpp modela, programi i rok za prepisivanje.
   voiceMaxBodyBytes: number;
   voiceModelPath: string;
+  localImageUrl: string;
   voiceWhisperBin: string;
   voiceConverterBin: string;
   voiceTimeoutMs: number;
@@ -80,6 +81,16 @@ export function loadDbPaths(env: NodeJS.ProcessEnv): { accountsDbPath: string; a
     accountsDbPath: env.DB_PATH && env.DB_PATH.trim() !== '' ? env.DB_PATH.trim() : 'data/arnox.db',
     attachmentsDbPath: env.ATTACHMENTS_DB && env.ATTACHMENTS_DB.trim() !== '' ? env.ATTACHMENTS_DB.trim() : 'data/attachments.sqlite',
   };
+}
+
+// Adresa lokalnog servisa za slike: prazna (nema ga) ili samo na ovom računaru.
+function localImageUrl(raw: string | undefined): string {
+  const value = (raw ?? '').trim();
+  if (value === '') return '';
+  if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/.test(value)) {
+    throw new Error('LOCAL_IMAGE_URL mora biti lokalna adresa (127.0.0.1 ili localhost).');
+  }
+  return value;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
@@ -140,6 +151,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     imageMaxBodyBytes: Math.ceil((UPLOAD_MAX_BYTES * 4) / 3) + 65536,
     voiceMaxBodyBytes: Math.ceil((VOICE_MAX_BYTES * 4) / 3) + 65536,
     voiceModelPath: env.VOICE_MODEL_PATH && env.VOICE_MODEL_PATH.trim() !== '' ? env.VOICE_MODEL_PATH.trim() : 'data/whisper/ggml-small.bin',
+    localImageUrl: localImageUrl(env.LOCAL_IMAGE_URL),
     voiceWhisperBin: env.VOICE_WHISPER_BIN && env.VOICE_WHISPER_BIN.trim() !== '' ? env.VOICE_WHISPER_BIN.trim() : 'whisper-cli',
     voiceConverterBin: env.VOICE_CONVERTER_BIN && env.VOICE_CONVERTER_BIN.trim() !== '' ? env.VOICE_CONVERTER_BIN.trim() : 'afconvert',
     voiceTimeoutMs: parsePositiveInt(env.VOICE_TIMEOUT_MS, 120000, 'VOICE_TIMEOUT_MS'),

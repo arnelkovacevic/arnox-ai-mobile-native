@@ -2,6 +2,7 @@
 // Stanja: idle (miruje), recording (snima), transcribing (šalje i čeka tekst). Privremeni snimak se briše odmah.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
+import * as Speech from 'expo-speech';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { transcribeVoice } from '@/api/voice';
 import { loadToken } from '@/storage/token';
@@ -43,6 +44,8 @@ export function useVoiceInput(onError: (key: VoiceErrorKey) => void) {
 
   const start = useCallback(async () => {
     if (phaseRef.current !== 'idle') return;
+    // Čitanje naglas se zaustavlja, da mikrofon ne snimi glas telefona.
+    void Speech.stop();
     try {
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {

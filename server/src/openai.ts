@@ -2,7 +2,7 @@
 // VAŽNO: razgovor i rezultati alata ODLAZE van računara, na OpenAI. API ključ se šalje samo u zaglavlju
 // zahtjeva ka OpenAI-ju; nikad se ne loguje. Model u aplikaciji nosi prefiks "openai:".
 import type { OllamaChatChunk, OllamaChatRequest, OllamaMessage, OllamaToolCall } from './ollama.js';
-import { CloudHttpError, CloudUnsupportedError, upstreamModel, type CloudClient, type FetchLike } from './openrouter.js';
+import { CloudHttpError, imageDataUrl, upstreamModel, type CloudClient, type FetchLike } from './openrouter.js';
 
 export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 // Gornja granica dužine odgovora; u nju ulazi i razmišljanje modela.
@@ -29,9 +29,6 @@ export function toResponsesInput(messages: OllamaMessage[]): { instructions: str
   }
 
   for (const m of messages) {
-    if (m.images && m.images.length > 0) {
-      throw new CloudUnsupportedError('Cloud model trenutno ne prima slike. Izaberi lokalni model.');
-    }
     if (m.role === 'system') {
       system.push(m.content);
       continue;
@@ -54,6 +51,12 @@ export function toResponsesInput(messages: OllamaMessage[]): { instructions: str
       }
       pending = items.flatMap((i) => (i.type === 'function_call' ? [String(i.call_id)] : []));
       input.push(...items);
+      continue;
+    }
+    if (m.role === 'user' && m.images && m.images.length > 0) {
+      const text: Item[] = m.content.trim() === '' ? [] : [{ type: 'input_text', text: m.content }];
+      const images: Item[] = m.images.map((img) => ({ type: 'input_image', image_url: imageDataUrl(img), detail: 'auto' }));
+      input.push({ role: 'user', content: [...text, ...images] });
       continue;
     }
     if (m.content.trim() === '') continue;

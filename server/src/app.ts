@@ -22,7 +22,8 @@ import { ToolSettingsStore, parseToolSettingsBody } from './tools/settings.js';
 import { WEB_FREE_PER_MONTH, type WebUsage } from './tools/web-usage.js';
 import { OllamaHttpError, type OllamaClient, type OllamaMessage } from './ollama.js';
 import { cloudKeyFrom, type CloudClientFactory } from './cloud-clients.js';
-import { CloudHttpError, CloudUnsupportedError, isCloudModel, providerName } from './openrouter.js';
+import { IMAGE_FORMATS, IMAGE_PROMPT_MAX_CHARS, type ImageFormat, type LocalImageClient } from './local-images.js';
+import { CloudHttpError, isCloudModel, providerName } from './openrouter.js';
 import { validateChatBody, writeComment, writeSse } from './chat.js';
 import { defaultTools, findTool, type Tool, type ToolResult } from './tools/registry.js';
 import { ConfirmRegistry } from './tools/confirm.js';
@@ -95,6 +96,7 @@ export interface AppDeps {
   history?: HistoryStore;
   // Prilozi (baza). Bez ovoga rute za upload i brisanje vraćaju 503.
   attachments?: AttachmentStore;
+  localImages?: LocalImageClient;
   // Ikone izvora (favicon). Bez ovoga ruta vraća 503, a klijent prikazuje inicijale.
   favicons?: FaviconService;
   // Most prema telefonu za kalendar (zahtjevi za događaje; događaji se ne spremaju).
@@ -170,6 +172,9 @@ const ROUTES: Record<string, { methods: string[]; limit: 'get' | 'chat' | 'uploa
   '/system/stats': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/system/details': { methods: ['GET', 'HEAD'], limit: 'get' },
   '/attachments/usage': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/images': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/images/models': { methods: ['GET', 'HEAD'], limit: 'get' },
+  '/images/generate': { methods: ['POST'], limit: 'chat' },
   '/auth/login': { methods: ['POST'], limit: 'get' },
   '/auth/logout': { methods: ['POST'], limit: 'get' },
   '/auth/me': { methods: ['GET', 'HEAD'], limit: 'get' },
@@ -1138,14 +1143,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         writeSse(res, 'error', { code: 'model_not_found', params: { model: body.model } });
       } else if (err instanceof Error && err.message === 'ollama_error') {
         writeSse(res, 'error', { code: 'ollama_error' });
+      } else if (err instanceof CloudHttpError && imageParts.length > 0 && [400, 415, 422].includes(err.status)) {
+        // Zahtjev sa slikom je odbijen: najčešće model ne prima slike.
+        writeSse(res, 'error', { code: 'cloud_no_images' });
       } else if (err instanceof CloudHttpError) {
         // Greška OpenRoutera (npr. 429 = limit besplatnog modela), a ne Ollama.
         const codes: Record<number, string> = { 401: 'cloud_bad_key', 402: 'cloud_no_credit', 403: 'cloud_bad_key', 404: 'cloud_model_missing', 429: 'cloud_rate_limited' };
         writeSse(res, 'error', { code: codes[err.status] ?? 'cloud_error', params: { name: providerName(body.model), status: String(err.status) } });
       } else if (err instanceof Error && err.message === 'cloud_no_key') {
         writeSse(res, 'error', { code: 'cloud_no_key', params: { name: providerName(body.model) } });
-      } else if (err instanceof CloudUnsupportedError) {
-        writeSse(res, 'error', { code: 'cloud_no_images' });
       } else if (isCloudModel(body.model)) {
         // Provajder nije dostupan sa servera, ili je prekinuo tok greškom.
         writeSse(res, 'error', { code: err instanceof Error && err.message === 'ollama_error' ? 'cloud_error' : 'cloud_unreachable', params: { name: providerName(body.model), status: '-' } });
@@ -1492,13 +1498,48 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   // Sposobnosti modela. Model koji nije instaliran (404) i nedostupna Ollama su različite greške,
   // ne "model ne podržava alate" (prazna lista).
   async function modelCaps(model: string): Promise<{ ok: true; caps: string[] } | { ok: false; status: number; error: string }> {
-    // Cloud model nije u Ollami: sposobnosti su poznate iz konfiguracije (alati da, slike ne).
-    if (isCloudModel(model)) return { ok: true, caps: ['tools'] };
+    // Cloud model nije u Ollami: alati se šalju, a slike takođe (model koji ih ne prima odbije ga provajder).
+    if (isCloudModel(model)) return { ok: true, caps: ['tools', 'vision'] };
     try {
       return { ok: true, caps: await ollama.capabilities(model) };
     } catch (err) {
       if (err instanceof OllamaHttpError && err.status === 404) return { ok: false, status: 404, error: 'model_not_found' };
       return { ok: false, status: 503, error: 'ollama_unavailable' };
+    }
+  }
+
+  // Lokalni model pravi sliku: JSON { model, prompt, format }. Slika se odmah čuva. Opis se ne loguje.
+  async function handleImageGenerate(req: IncomingMessage, res: ServerResponse, cors: Record<string, string>, user: ResolvedUser): Promise<number> {
+    let raw: string;
+    try {
+      raw = await readBody(req, config.chatMaxBodyBytes);
+    } catch {
+      return reply(res, 413, { error: 'payload_too_large' }, cors);
+    }
+    const b = parseJsonOrNull(raw) as { model?: unknown; prompt?: unknown; format?: unknown } | null;
+    const model = typeof b?.model === 'string' ? b.model : '';
+    const prompt = typeof b?.prompt === 'string' ? b.prompt.trim() : '';
+    if (!b || model === '' || model.length > 200 || prompt === '' || prompt.length > IMAGE_PROMPT_MAX_CHARS || !IMAGE_FORMATS.includes(b.format as ImageFormat)) {
+      return reply(res, 400, { error: 'invalid_request' }, cors);
+    }
+    if (!deps.localImages) return reply(res, 503, { error: 'image_no_local' }, cors);
+    const store = deps.attachments as AttachmentStore;
+    const started = now().getTime();
+    try {
+      const data = await deps.localImages.generate({ model, prompt, format: b.format as ImageFormat });
+      const png = data.startsWith('iVBOR');
+      const parsed = parseImageUpload({ data, mime: png ? 'image/png' : 'image/jpeg', name: `slika-${started}.${png ? 'png' : 'jpg'}` });
+      if (!parsed.ok) {
+        log(`IMAGE generate_failed code=${parsed.code}`);
+        return reply(res, 502, { error: 'image_local_error' }, cors);
+      }
+      const id = store.insertImage(user.id, parsed.mime, parsed.data, parsed.name);
+      store.markGenerated(id, model, prompt);
+      log(`IMAGE generate ok ms=${now().getTime() - started} bytes=${parsed.data.length}`);
+      return reply(res, 200, { id, name: parsed.name, size: parsed.data.length, model, prompt, createdAt: started }, cors);
+    } catch (err) {
+      log(`IMAGE generate_failed ${err instanceof Error ? err.name : 'Error'} ms=${now().getTime() - started}`);
+      return reply(res, 502, { error: 'image_local_error' }, cors);
     }
   }
 
@@ -1907,6 +1948,19 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         return reply(res, 503, { error: 'attachments_disabled' }, cors);
       }
       return handleImageUpload(req, res, cors, user as ResolvedUser);
+    }
+    if (path === '/images/models') {
+      // Lokalni modeli za slike; nedostupan servis daje praznu listu.
+      const models = deps.localImages ? await deps.localImages.listModels().catch(() => []) : [];
+      return reply(res, 200, { models }, cors);
+    }
+    if (path === '/images' || path === '/images/generate') {
+      if (!deps.attachments) {
+        req.resume();
+        return reply(res, 503, { error: 'attachments_disabled' }, cors);
+      }
+      if (path === '/images') return reply(res, 200, { images: deps.attachments.listGenerated((user as ResolvedUser).id) }, cors);
+      return handleImageGenerate(req, res, cors, user as ResolvedUser);
     }
     if (path === '/voice/transcribe') {
       return handleVoiceTranscribe(req, res, cors, user as ResolvedUser);

@@ -45,6 +45,8 @@ export class ChatError extends Error {
 export interface ChatTurn {
   role: 'system' | 'user' | 'assistant';
   content: string;
+  // Slike (base64 bez prefiksa) uz poruku: samo kod direktnog slanja provajderu. Server ih čita iz priloga.
+  images?: string[];
 }
 
 export interface StreamOptions {

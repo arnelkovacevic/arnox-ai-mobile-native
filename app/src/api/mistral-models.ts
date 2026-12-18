@@ -12,7 +12,8 @@ export function parseMistralModels(body: unknown): OpenRouterModel[] {
     const id = (m as { id?: unknown })?.id;
     const chat = (m as { capabilities?: { completion_chat?: unknown } }).capabilities?.completion_chat;
     if (typeof id !== 'string' || chat !== true || /embed|ocr|moderation/.test(id)) continue;
-    out.set(id, { id, name: id });
+    const vision = (m as { capabilities?: { vision?: unknown } }).capabilities?.vision;
+    out.set(id, { id, name: id, ...(typeof vision === 'boolean' ? { vision } : {}) });
   }
   return [...out.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
 }

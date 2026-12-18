@@ -55,6 +55,7 @@ export type ErrorKey =
   | 'errCloudModelMissing'
   | 'errCloudServer'
   | 'errCloudNoImages'
+  | 'errImageLoad'
   | 'errCloudOff'
   | 'errTooLarge'
   | 'errInvalidRequest'
@@ -116,6 +117,8 @@ export function errorKeyFor(code: string): ErrorKey {
       return 'errStreamBroken';
     case 'tools_unsupported':
       return 'errToolsUnsupported';
+    case 'image_load':
+      return 'errImageLoad';
     case 'vision_unsupported':
       return 'errVisionUnsupported';
     case 'tool_limit':

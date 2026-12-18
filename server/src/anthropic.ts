@@ -3,7 +3,7 @@
 // Model u aplikaciji nosi prefiks "anthropic:" (npr. "anthropic:claude-opus-5-5").
 import Anthropic from '@anthropic-ai/sdk';
 import type { OllamaChatChunk, OllamaChatRequest, OllamaMessage, OllamaToolCall } from './ollama.js';
-import { CloudHttpError, CloudUnsupportedError, upstreamModel, type CloudClient, type FetchLike } from './openrouter.js';
+import { CloudHttpError, imageMime, upstreamModel, type CloudClient, type FetchLike } from './openrouter.js';
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
 // Gornja granica dužine odgovora. Claude u nju računa i razmišljanje, pa je veća nego za lokalne modele.
@@ -36,9 +36,6 @@ export function toAnthropicMessages(messages: OllamaMessage[]): { system: string
   }
 
   for (const m of messages) {
-    if (m.images && m.images.length > 0) {
-      throw new CloudUnsupportedError('Cloud model trenutno ne prima slike. Izaberi lokalni model.');
-    }
     if (m.role === 'system') {
       system.push(m.content);
       continue;
@@ -61,6 +58,15 @@ export function toAnthropicMessages(messages: OllamaMessage[]): { system: string
       }
       pending = content.flatMap((b) => (b.type === 'tool_use' ? [b.id] : []));
       out.push({ role: 'assistant', content });
+      continue;
+    }
+    if (m.role === 'user' && m.images && m.images.length > 0) {
+      const images: Anthropic.Beta.BetaImageBlockParam[] = m.images.map((data) => ({
+        type: 'image',
+        source: { type: 'base64', media_type: imageMime(data), data },
+      }));
+      const text: Anthropic.Beta.BetaTextBlockParam[] = m.content.trim() === '' ? [] : [{ type: 'text', text: m.content }];
+      out.push({ role: 'user', content: [...images, ...text] });
       continue;
     }
     // Prazne poruke (npr. prekinut odgovor) API ne prima.

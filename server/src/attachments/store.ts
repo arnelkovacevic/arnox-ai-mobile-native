@@ -95,6 +95,18 @@ CREATE TABLE attachment_images (
 );
 `,
   },
+  {
+    // Napravljene slike (galerija): koji model i po kojem opisu. Briše se kaskadno sa prilogom.
+    // Vraćanje (ručno, ako treba): DROP TABLE generated_images; i PRAGMA user_version = 3.
+    version: 4,
+    sql: `
+CREATE TABLE generated_images (
+  attachment_id INTEGER PRIMARY KEY NOT NULL REFERENCES attachments (id) ON DELETE CASCADE,
+  model TEXT NOT NULL,
+  prompt TEXT NOT NULL
+);
+`,
+  },
 ];
 
 export interface AttachmentMeta {
@@ -127,6 +139,15 @@ export interface AttachmentInfo {
   size: number;
   units: number;
   summary: unknown;
+}
+
+export interface GeneratedImage {
+  id: number;
+  name: string;
+  size: number;
+  model: string;
+  prompt: string;
+  createdAt: number;
 }
 
 export class AttachmentStore {
@@ -210,6 +231,21 @@ export class AttachmentStore {
       this.db.exec('ROLLBACK;');
       throw err;
     }
+  }
+
+  markGenerated(id: number, model: string, prompt: string): void {
+    this.db.prepare('INSERT INTO generated_images (attachment_id, model, prompt) VALUES (?, ?, ?)').run(id, model, prompt);
+  }
+
+  // Napravljene slike korisnika, najnovije prve.
+  listGenerated(ownerId: number, limit = 200): GeneratedImage[] {
+    return this.db
+      .prepare(
+        `SELECT a.id AS id, a.name AS name, a.size AS size, g.model AS model, g.prompt AS prompt, a.created_at AS createdAt
+           FROM generated_images g JOIN attachments a ON a.id = g.attachment_id
+          WHERE a.owner_user_id = ? ORDER BY a.id DESC LIMIT ?`
+      )
+      .all(ownerId, limit) as unknown as GeneratedImage[];
   }
 
   // Bajtovi slike, samo za vlasnika (tuđa ili nepostojeća slika daje null).

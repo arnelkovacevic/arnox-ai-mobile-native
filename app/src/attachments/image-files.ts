@@ -37,6 +37,12 @@ export async function ensureLocalImage(serverUrl: string, token: string, serverI
   return path;
 }
 
+// Sadržaj slike kao base64, za slanje direktno cloud provajderu.
+export async function loadImageBase64(serverUrl: string, token: string, serverId: number): Promise<string> {
+  const path = await ensureLocalImage(serverUrl, token, serverId);
+  return LegacyFileSystem.readAsStringAsync(path, { encoding: LegacyFileSystem.EncodingType.Base64 });
+}
+
 // Brisanje lokalne kopije (ako postoji).
 export async function deleteLocalImage(serverId: number): Promise<void> {
   await LegacyFileSystem.deleteAsync(localImagePath(serverId), { idempotent: true });

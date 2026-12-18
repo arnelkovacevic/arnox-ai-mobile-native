@@ -44,6 +44,9 @@ export interface CloudStore {
   // Imena modela (id -> ime), da lista radi i kad server nije dostupan.
   loadNames(): Promise<Record<string, string>>;
   saveNames(names: Record<string, string>): Promise<void>;
+  // Koji modeli primaju slike (id -> da/ne). Model bez zapisa: provajder to ne kaže.
+  loadVision(): Promise<Record<string, boolean>>;
+  saveVision(vision: Record<string, boolean>): Promise<void>;
   // Uključenost veze (prekidač u listi). Zadano: uključeno.
   loadEnabled(): Promise<boolean>;
   saveEnabled(on: boolean): Promise<void>;
@@ -92,10 +95,16 @@ export function createCloudStore(provider: 'openrouter' | 'gemini' | 'anthropic'
       return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, n]) => typeof n === 'string')) as Record<string, string>;
     },
     saveNames: (names) => write('names', JSON.stringify(names)),
+    async loadVision() {
+      const v = parse(await read('vision'));
+      if (v === null || typeof v !== 'object' || Array.isArray(v)) return {};
+      return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, x]) => typeof x === 'boolean')) as Record<string, boolean>;
+    },
+    saveVision: (vision) => write('vision', JSON.stringify(vision)),
     loadEnabled: async () => (await read('enabled')) !== 'false',
     saveEnabled: (on) => write('enabled', on ? 'true' : 'false'),
     async clear() {
-      for (const kind of ['key', 'models', 'names', 'enabled']) {
+      for (const kind of ['key', 'models', 'names', 'vision', 'enabled']) {
         const name = await nameOf(kind);
         if (name) await removeRaw(name);
       }

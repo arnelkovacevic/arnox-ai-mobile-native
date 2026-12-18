@@ -48,7 +48,11 @@ export function toMistralMessages(messages: OllamaMessage[]): MistralMessage[] {
       const call = ids.get(m.tool_call_id);
       return { role: 'tool', content: m.content, tool_call_id: call?.id ?? idFor(m.tool_call_id), ...(call ? { name: call.name } : {}) };
     }
-    return { role: m.role, content: m.content };
+    // Mistral za sliku traži adresu kao tekst, ne kao objekat.
+    const content = Array.isArray(m.content)
+      ? m.content.map((p) => (p.type === 'image_url' ? { type: 'image_url', image_url: p.image_url.url } : p))
+      : m.content;
+    return { role: m.role, content };
   });
   return system.length > 0 ? [{ role: 'system', content: system.join('\n\n') }, ...rest] : rest;
 }

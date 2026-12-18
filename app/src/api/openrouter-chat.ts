@@ -19,7 +19,7 @@ const CLOUD_MAX_TOKENS = 16000;
 
 export class OpenRouterChatError extends Error {
   constructor(
-    public readonly code: 'unauthorized' | 'rate_limited' | 'no_credit' | 'model_not_found' | 'network' | 'server_error' | 'stream_broken',
+    public readonly code: 'unauthorized' | 'rate_limited' | 'no_credit' | 'model_not_found' | 'no_images' | 'network' | 'server_error' | 'stream_broken',
     public readonly status: number | null = null
   ) {
     super(code);
@@ -51,11 +51,27 @@ function mergeSystem(messages: ChatTurn[]): ChatTurn[] {
   return [{ role: 'system', content: system.join('\n\n') }, ...messages.filter((m) => m.role !== 'system')];
 }
 
-// Tijelo zahtjeva u OpenAI obliku. Samo tekst poruka (bez slika i alata).
-export function buildOpenRouterBody(model: string, messages: ChatTurn[]): Record<string, unknown> {
+// Slike su JPEG (tako ih priprema telefon) ili PNG; tip se čita iz početka base64 zapisa.
+function imageMime(base64: string): 'image/jpeg' | 'image/png' {
+  return base64.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+}
+
+const dataUrl = (base64: string) => `data:${imageMime(base64)};base64,${base64}`;
+
+// Sadržaj poruke u Chat Completions obliku. Mistral adresu slike traži kao tekst, ostali kao objekat.
+function chatContent(m: ChatTurn, plainUrl: boolean): unknown {
+  if (!m.images || m.images.length === 0) return m.content;
+  return [
+    { type: 'text', text: m.content },
+    ...m.images.map((img) => ({ type: 'image_url', image_url: plainUrl ? dataUrl(img) : { url: dataUrl(img) } })),
+  ];
+}
+
+// Tijelo zahtjeva u OpenAI obliku (tekst i slike, bez alata).
+export function buildOpenRouterBody(model: string, messages: ChatTurn[], plainImageUrl = false): Record<string, unknown> {
   return {
     model,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: messages.map((m) => ({ role: m.role, content: chatContent(m, plainImageUrl) })),
     stream: true,
   };
 }
@@ -77,7 +93,7 @@ export function buildKimiBody(model: string, messages: ChatTurn[]): Record<strin
 // Mistral: sistemske upute u jednu na početku; Small i Medium bez razmišljanja, Large na "low".
 export function buildMistralBody(model: string, messages: ChatTurn[]): Record<string, unknown> {
   const effort = /^mistral-(small|medium)/.test(model) ? 'none' : model.startsWith('mistral-large') ? 'low' : null;
-  return { ...buildOpenRouterBody(model, mergeSystem(messages)), ...(effort ? { reasoning_effort: effort } : {}) };
+  return { ...buildOpenRouterBody(model, mergeSystem(messages), true), ...(effort ? { reasoning_effort: effort } : {}) };
 }
 
 export type OpenRouterEvent = { token: string } | { done: true } | { error: string } | null;
@@ -115,7 +131,18 @@ export function buildAnthropicBody(model: string, messages: ChatTurn[]): Record<
     model,
     max_tokens: CLOUD_MAX_TOKENS,
     ...(system !== '' ? { system } : {}),
-    messages: messages.filter((m) => m.role !== 'system' && m.content.trim() !== '').map((m) => ({ role: m.role, content: m.content })),
+    messages: messages
+      .filter((m) => m.role !== 'system' && m.content.trim() !== '')
+      .map((m) => ({
+        role: m.role,
+        content:
+          m.images && m.images.length > 0
+            ? [
+                ...m.images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: imageMime(data), data } })),
+                { type: 'text', text: m.content },
+              ]
+            : m.content,
+      })),
     stream: true,
     ...(fallbacks ? { fallbacks: 'default' } : {}),
   };
@@ -146,7 +173,15 @@ export function buildOpenAiBody(model: string, messages: ChatTurn[]): Record<str
   return {
     model,
     ...(instructions !== '' ? { instructions } : {}),
-    input: messages.filter((m) => m.role !== 'system' && m.content.trim() !== '').map((m) => ({ role: m.role, content: m.content })),
+    input: messages
+      .filter((m) => m.role !== 'system' && m.content.trim() !== '')
+      .map((m) => ({
+        role: m.role,
+        content:
+          m.images && m.images.length > 0
+            ? [{ type: 'input_text', text: m.content }, ...m.images.map((img) => ({ type: 'input_image', image_url: dataUrl(img), detail: 'auto' }))]
+            : m.content,
+      })),
     stream: true,
     store: false,
     max_output_tokens: CLOUD_MAX_TOKENS,
@@ -227,7 +262,9 @@ export async function streamOpenRouter(opts: {
     const noCredit = (provider === 'kimi' && res.status === 429 && detail.includes('exceeded_current_quota')) || (claude && res.status === 400 && detail.includes('credit balance')) || (gpt && res.status === 429 && detail.includes('insufficient_quota'));
     // Google za neispravan ključ vraća 400.
     const badKey = provider === 'gemini' && res.status === 400 && detail.includes('API key');
-    throw new OpenRouterChatError(noCredit ? 'no_credit' : badKey ? 'unauthorized' : statusToCode(res.status), res.status);
+    // Zahtjev sa slikom je odbijen: najčešće model ne prima slike.
+    const noImages = !noCredit && !badKey && [400, 415, 422].includes(res.status) && opts.messages.some((m) => (m.images?.length ?? 0) > 0);
+    throw new OpenRouterChatError(noCredit ? 'no_credit' : badKey ? 'unauthorized' : noImages ? 'no_images' : statusToCode(res.status), res.status);
   }
   if (!res.body) throw new OpenRouterChatError('stream_broken');
 

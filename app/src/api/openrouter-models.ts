@@ -4,6 +4,8 @@ export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 export interface OpenRouterModel {
   id: string;
   name: string;
+  // Prima li model slike, ako provajder to kaže. Bez polja = nepoznato.
+  vision?: boolean;
 }
 
 export type OpenRouterListResult =
@@ -19,7 +21,8 @@ export function parseOpenRouterModels(body: unknown): OpenRouterModel[] {
     const id = (m as { id?: unknown })?.id;
     if (typeof id !== 'string' || id === '') continue;
     const nm = (m as { name?: unknown }).name;
-    out.push({ id, name: typeof nm === 'string' && nm !== '' ? nm : id });
+    const input = (m as { architecture?: { input_modalities?: unknown } }).architecture?.input_modalities;
+    out.push({ id, name: typeof nm === 'string' && nm !== '' ? nm : id, ...(Array.isArray(input) ? { vision: input.includes('image') } : {}) });
   }
   return out;
 }

@@ -71,7 +71,7 @@ import { attachErrorText } from './attachments-state';
 import type { StatusState } from '@/chat/status-state';
 import { deleteAttachment, uploadAttachment, uploadImage, type PickedFile } from '@/api/attachments';
 import { IMAGE_MAX_BYTES, base64Bytes, prepareImage } from '@/attachments/prepare-image';
-import { deleteLocalImage, saveLocalImage } from '@/attachments/image-files';
+import { deleteLocalImage, loadImageBase64, saveLocalImage } from '@/attachments/image-files';
 import { imagesAfterMessage, imagesOfMessages, purgeImagesNow } from '@/attachments/image-cleanup';
 
 export type ChatPhase = 'idle' | 'thinking' | 'streaming';
@@ -355,6 +355,15 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
         }
       }
       const directKey = config ? await config.store.loadKey().catch(() => null) : null;
+      // Model za koji provajder kaže da ne prima slike: ništa se ne šalje.
+      const imageRows = (opts?.attachments ?? attachmentsRef.current).filter((a) => a.kind === 'image');
+      if (config && upstream !== null && imageRows.length > 0) {
+        const vision = await config.store.loadVision().catch(() => ({}) as Record<string, boolean>);
+        if (vision[upstream] === false) {
+          onNotice(t(errorKeyFor('vision_unsupported'), { model: upstream }), 'error');
+          return;
+        }
+      }
       const serverUrl = getServerUrl() ?? '';
       if (!serverUrl && !directKey) {
         onNotice(t('serverNotConfigured'), 'error');
@@ -424,6 +433,14 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
           console.warn(`[chat] server nedostupan, direktno bez alata (provider=${provider})`);
           onNotice(t('noticeServerDownNoTools'), 'info');
         }
+        // Direktni put sam šalje slike (server ih inače čita iz priloga).
+        let directMessages = requestMessages;
+        if (useDirect && imageRows.length > 0) {
+          const images = await Promise.all(imageRows.map((a) => loadImageBase64(serverUrl, token ?? '', a.serverId))).catch(() => null);
+          if (images === null) throw new Error('image_load');
+          const last = requestMessages.map((m) => m.role).lastIndexOf('user');
+          directMessages = requestMessages.map((m, i) => (i === last ? { ...m, images } : m));
+        }
         const result =
           useDirect && directKey
             ? {
@@ -431,7 +448,7 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
                   provider: provider ?? 'openrouter',
                   apiKey: directKey,
                   model: upstream ?? '',
-                  messages: note ? [{ role: 'system', content: note }, ...requestMessages] : requestMessages,
+                  messages: note ? [{ role: 'system', content: note }, ...directMessages] : directMessages,
                   signal: controller.signal,
                   onToken: handleToken,
                 }),
@@ -502,7 +519,8 @@ export function useChat({ chatId, projectId = null, onChatCreated, onNotice, onC
       } catch (err) {
         outcome = 'error';
         const direct = err instanceof OpenRouterChatError ? err : null;
-        const code = err instanceof ChatError ? err.code : direct ? cloudErrorCode(direct.code) : 'network';
+        const imageFailed = err instanceof Error && err.message === 'image_load';
+        const code = err instanceof ChatError ? err.code : direct ? cloudErrorCode(direct.code) : imageFailed ? 'image_load' : 'network';
         const params: Record<string, string> = {
           ...(err instanceof ChatError ? err.params : {}),
           ...(config ? { name: config.name } : {}),

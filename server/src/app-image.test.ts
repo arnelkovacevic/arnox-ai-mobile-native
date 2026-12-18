@@ -5,7 +5,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createOllamaClient } from './ollama.js';
+import { createOllamaClient, type OllamaChatRequest } from './ollama.js';
+import { CloudHttpError } from './openrouter.js';
 import { AttachmentStore } from './attachments/store.js';
 import { issueSession } from './auth/session.js';
 import { IMAGE_MAX_BYTES } from './attachments/image.js';
@@ -22,6 +23,8 @@ let base: string;
 let store: AttachmentStore;
 let logs: string[];
 let otherToken: string;
+// Lažni cloud klijent: pamti zadnji zahtjev, a model "openrouter:bez-slika" provajder odbija sa 400.
+let cloudRequest: OllamaChatRequest | null = null;
 
 before(async () => {
   fake = await startFakeOllama();
@@ -35,6 +38,23 @@ before(async () => {
     heartbeatMs: 60_000,
     tools: [],
     attachments: store,
+    localImages: {
+      listModels: async () => ['qwen-image'],
+      generate: async (r) => {
+        if (r.prompt === 'puca') throw new Error('ugasen');
+        return JPEG.toString('base64');
+      },
+    },
+    cloudClient: () => ({
+      async chatStream(body) {
+        cloudRequest = body;
+        if (body.model === 'openrouter:bez-slika') throw new CloudHttpError(400);
+        return (async function* () {
+          yield { message: { role: 'assistant', content: 'Vidim.' } };
+          yield { done: true, done_reason: 'stop' };
+        })();
+      },
+    }),
   });
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -58,10 +78,10 @@ async function upload(payload: unknown, token = AUTH.token): Promise<{ status: n
   return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
 }
 
-async function chat(body: Record<string, unknown>, token = AUTH.token): Promise<{ status: number; text: string }> {
+async function chat(body: Record<string, unknown>, token = AUTH.token, extra: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   const res = await fetch(base + '/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...extra },
     body: JSON.stringify(body),
   });
   return { status: res.status, text: await res.text() };
@@ -128,6 +148,45 @@ test('chat: slika stiže Ollami kao images uz poruku korisnika, base64 bez prefi
   assert.equal(last.role, 'user');
   assert.deepEqual(last.images, [JPEG.toString('base64')]);
   assert.ok(sent.messages.slice(0, -1).every((m) => m.images === undefined), 'istorija nema slike');
+});
+
+test('chat: cloud model dobija sliku, a odbijanje provajdera je jasna greška', async () => {
+  const id = (await upload({ data: JPEG.toString('base64'), mime: 'image/jpeg' })).body.id as number;
+  const key = { 'X-Cloud-Key': 'test-kljuc' };
+  const ok = await chat({ model: 'openrouter:vidi', messages: [{ role: 'user', content: 'Šta vidiš?' }], attachment_ids: [id] }, AUTH.token, key);
+  assert.match(ok.text, /Vidim/);
+  const last = cloudRequest!.messages[cloudRequest!.messages.length - 1];
+  assert.deepEqual(last.images, [JPEG.toString('base64')]);
+
+  const no = await chat({ model: 'openrouter:bez-slika', messages: [{ role: 'user', content: 'Šta vidiš?' }], attachment_ids: [id] }, AUTH.token, key);
+  assert.match(no.text, /cloud_no_images/);
+  // Bez slike ista greška provajdera ostaje opšta greška.
+  const plain = await chat({ model: 'openrouter:bez-slika', messages: [{ role: 'user', content: 'Zdravo' }] }, AUTH.token, key);
+  assert.match(plain.text, /"cloud_error"/);
+});
+
+test('slike: lokalni model čuva sliku u galeriji vlasnika, opis nije u logu', async () => {
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const gen = async (prompt: string) => {
+    const res = await fetch(base + '/images/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...auth(AUTH.token) },
+      body: JSON.stringify({ model: 'qwen-image', prompt, format: 'square' }),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const list = async (token: string) =>
+    ((await (await fetch(base + '/images', { headers: auth(token) })).json()) as { images: { id: number; prompt: string }[] }).images;
+  assert.deepEqual(await (await fetch(base + '/images/models', { headers: auth(AUTH.token) })).json(), { models: ['qwen-image'] });
+  const ok = await gen('tajni opis lika');
+  assert.equal(ok.status, 200);
+  assert.equal((await list(AUTH.token))[0].prompt, 'tajni opis lika');
+  assert.deepEqual(await list(otherToken), [], 'tuđa galerija je prazna');
+  assert.ok(logs.every((l) => !l.includes('tajni')), 'opis nije u logu');
+  assert.equal((await gen('puca')).body.error, 'image_local_error');
+  const del = await fetch(`${base}/attachments/${ok.body.id as number}`, { method: 'DELETE', headers: auth(AUTH.token) });
+  assert.ok(del.ok);
+  assert.ok((await list(AUTH.token)).every((i) => i.id !== ok.body.id));
 });
 
 test('keš: sposobnosti modela se traže od Ollame jednom u roku TTL-a', async () => {

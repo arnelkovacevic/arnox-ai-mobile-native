@@ -88,6 +88,7 @@ Optional values:
 | `CREDENTIALS_MASTER_KEY` | Only for Gmail. Generate it with `openssl rand -base64 32`. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Only for Gmail. Create them in Google Cloud Console. |
 | `VOICE_WHISPER_BIN`, `VOICE_MODEL_PATH` | Only for voice input (see section 10). |
+| `LOCAL_IMAGE_URL` | Only for local image models (section 9). Loopback address only. |
 | `BRAVE_API_KEY` | Only for Brave web search (see section 10). |
 
 Cloud model keys do **not** go into `server/.env`. Every user adds their own key in the app (section 9).
@@ -200,7 +201,28 @@ selection from the phone.
 | Tools off, or server unreachable | Phone → provider directly | ❌ |
 
 The key is stored in the phone's secure storage. On the server path it is sent with the request and is
-not stored or logged. Images are not sent to cloud models yet.
+not stored or logged.
+
+**Images to cloud models:** photos are sent to the provider together with the message they belong to.
+Models that report no image support block the send; for providers that do not report it (Gemini, OpenAI,
+DeepSeek, Kimi) the photo is sent and the provider decides.
+
+**Reading answers aloud** uses the voices of the phone itself (`expo-speech`). Nothing leaves the device.
+The language is detected from the answer (Bosnian, Italian, English, German).
+
+### Image generation (Images page)
+
+Open **Images** in the side menu. Pick a model under **Local** or **Cloud**, describe the image, choose a
+format and style, and tap **Create**.
+
+- **Cloud** (OpenAI, Google Gemini, OpenRouter): the phone calls the provider directly with your key, the
+  server is not involved. Every image is billed by the provider. Images are stored **on the phone only**,
+  per account, so they are not on your other devices and are removed with the app. Save the ones you need to
+  the gallery. Keep the app open while an image is being created.
+- **Local**: goes through your server. Ollama does not generate images yet, so set `LOCAL_IMAGE_URL` in
+  `server/.env` to a service on the same machine that offers the OpenAI images API
+  (`/v1/models`, `/v1/images/generations`), for example `http://127.0.0.1:9000`. Without it the Local tab
+  is empty. These images are stored on the server, per account.
 
 ## 10. Optional features
 

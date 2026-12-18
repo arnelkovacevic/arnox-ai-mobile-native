@@ -23,7 +23,7 @@ export async function loadPhoneCloudGroups(): Promise<CloudGroup[]> {
   for (const config of CLOUD_PROVIDERS) {
     if ((await cloudState(config)) !== 'on') continue;
     const { id, name, store } = config;
-    const models = phoneCloudModels(await store.loadModels(), await store.loadNames(), id);
+    const models = phoneCloudModels(await store.loadModels(), await store.loadNames(), id, await store.loadVision());
     if (models.length > 0) groups.push({ id, name, models });
   }
   return groups.sort((a, b) => a.name.localeCompare(b.name, 'en'));

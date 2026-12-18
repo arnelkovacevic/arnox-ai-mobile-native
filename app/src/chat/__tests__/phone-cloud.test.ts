@@ -13,7 +13,7 @@ jest.mock('@/connections/cloud-config', () => {
   const make = (id: string, name: string, enabled: boolean, key: string | null) => ({
     id,
     name,
-    store: { loadEnabled: async () => enabled, loadKey: async () => key, loadModels: async () => ['m'], loadNames: async () => ({}) },
+    store: { loadEnabled: async () => enabled, loadKey: async () => key, loadModels: async () => ['m'], loadNames: async () => ({}), loadVision: async () => ({}) },
   });
   return { CLOUD_PROVIDERS: [make('openai', 'OpenAI', true, 'k'), make('gemini', 'Google Gemini', false, 'k'), make('kimi', 'Kimi', true, null)] };
 });
@@ -29,7 +29,7 @@ test('glavni prekidač isključen: nema cloud modela', async () => {
 });
 
 test('svaka greška provajdera ima svoju poruku, ne "server nedostupan"', () => {
-  const codes = ['unauthorized', 'rate_limited', 'no_credit', 'model_not_found', 'network', 'server_error'] as const;
+  const codes = ['unauthorized', 'rate_limited', 'no_credit', 'model_not_found', 'no_images', 'network', 'server_error'] as const;
   const keys = codes.map((c) => errorKeyFor(cloudErrorCode(c)));
   expect(new Set(keys).size).toBe(codes.length);
   expect(keys).not.toContain('testUnreachable');

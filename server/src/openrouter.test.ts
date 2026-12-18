@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CloudHttpError,
-  CloudUnsupportedError,
   cloudModelId,
   createOpenRouterClient,
   isCloudModel,
@@ -79,12 +78,18 @@ test('parseSse: red razdvojen između dva chunka i kraj [DONE]', async () => {
   assert.deepEqual(chunks[2], { message: undefined, done: true, done_reason: 'stop' });
 });
 
-test('poruke: tekst prolazi, slike se odbijaju jasno', () => {
+test('poruke: tekst prolazi, slika ide kao dio sadržaja sa tipom iz zapisa', () => {
   assert.deepEqual(toOpenAiMessages([{ role: 'user', content: 'Zdravo' }]), [{ role: 'user', content: 'Zdravo' }]);
-  assert.throws(
-    () => toOpenAiMessages([{ role: 'user', content: 'x', images: ['AAAA'] }]),
-    CloudUnsupportedError
-  );
+  assert.deepEqual(toOpenAiMessages([{ role: 'user', content: 'x', images: ['/9j/AA', 'iVBORw0'] }]), [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'x' },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/AA' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0' } },
+      ],
+    },
+  ]);
 });
 
 test('poruke: poziv alata dobija id, rezultat se vezuje za isti id (redom)', () => {

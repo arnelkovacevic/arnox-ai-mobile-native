@@ -23,14 +23,6 @@ export class CloudHttpError extends Error {
   }
 }
 
-// Zahtjev koji cloud model ne može da obradi (trenutno: slike). Vraća se klijentu kao jasna poruka.
-export class CloudUnsupportedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'CloudUnsupportedError';
-  }
-}
-
 export function cloudModelId(model: string): string {
   return CLOUD_PREFIX + model;
 }
@@ -244,23 +236,31 @@ export interface OpenAiToolCall {
   extra_content?: unknown;
 }
 
+// Slike stižu kao base64 bez prefiksa. Server prima samo JPEG i PNG, pa se tip čita iz početka zapisa.
+export function imageMime(base64: string): 'image/jpeg' | 'image/png' {
+  return base64.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+}
+
+export function imageDataUrl(base64: string): string {
+  return `data:${imageMime(base64)};base64,${base64}`;
+}
+
+export type OpenAiContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
 export interface OpenAiMessage {
   role: string;
-  content: string | null;
+  content: string | OpenAiContentPart[] | null;
   tool_calls?: OpenAiToolCall[];
   tool_call_id?: string;
 }
 
 // Pretvara poruke u OpenAI oblik. Poziv alata dobija id, a rezultat (poruka "tool") se vezuje za
-// sljedeći neiskorišteni id iz prethodnog poziva, redom. Slike se i dalje odbijaju.
+// sljedeći neiskorišteni id iz prethodnog poziva, redom. Slike idu kao dijelovi sadržaja uz tekst poruke.
 export function toOpenAiMessages(messages: OllamaMessage[]): OpenAiMessage[] {
   const out: OpenAiMessage[] = [];
   let pending: string[] = [];
   let seq = 0;
   for (const m of messages) {
-    if (m.images && m.images.length > 0) {
-      throw new CloudUnsupportedError('Cloud model trenutno ne prima slike. Izaberi lokalni model.');
-    }
     if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
       pending = [];
       const tool_calls: OpenAiToolCall[] = m.tool_calls.map((c) => {
@@ -284,6 +284,12 @@ export function toOpenAiMessages(messages: OllamaMessage[]): OpenAiMessage[] {
       continue;
     }
     pending = [];
+    if (m.images && m.images.length > 0) {
+      const text: OpenAiContentPart[] = m.content === '' ? [] : [{ type: 'text', text: m.content }];
+      const images: OpenAiContentPart[] = m.images.map((img) => ({ type: 'image_url', image_url: { url: imageDataUrl(img) } }));
+      out.push({ role: m.role, content: [...text, ...images] });
+      continue;
+    }
     out.push({ role: m.role, content: m.content });
   }
   return out;

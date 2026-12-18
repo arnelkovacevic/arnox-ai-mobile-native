@@ -1,5 +1,6 @@
 // Ulazna tačka servera. Učitava .env iz radnog foldera, provjerava konfiguraciju i pokreće HTTP.
 import { createCloudClientFactory } from './cloud-clients.js';
+import { createLocalImageClient } from './local-images.js';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
@@ -127,6 +128,7 @@ const app = createApp({
   toolSettings,
   webUsage,
   ollama: createOllamaClient(),
+  localImages: config.localImageUrl ? createLocalImageClient({ baseUrl: config.localImageUrl }) : undefined,
   // Cloud modeli: ključ donosi korisnik uz svaki zahtjev; server nema svoje.
   cloudClient: createCloudClientFactory({ openrouterBaseUrl: config.openrouterBaseUrl }),
   transcriber,

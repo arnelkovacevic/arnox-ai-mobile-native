@@ -49,7 +49,13 @@ Group conversations into projects, move them between projects, and keep them in 
 Record a message and let the server transcribe it with whisper.cpp.
 
 ### 📎 Images and files
-Attach photos and documents to a conversation. Attachments are stored locally and removed with their conversation.
+Attach photos and documents to a conversation, including to cloud models that accept images. Attachments are stored locally and removed with their conversation.
+
+### 🎨 Image generation
+An **Images** page with a Local and a Cloud model picker, format and style. Cloud images are created directly by your provider (OpenAI, Gemini, OpenRouter) and stay on your phone; local models go through your server.
+
+### 🔊 Read aloud
+Have any answer read in its own language with the voices of your phone, offline.
 
 </td>
 <td width="50%" valign="top">

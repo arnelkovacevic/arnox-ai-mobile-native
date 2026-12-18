@@ -11,6 +11,8 @@ export function cloudErrorCode(code: OpenRouterChatError['code']): string {
       return 'cloud_no_credit';
     case 'model_not_found':
       return 'cloud_model_missing';
+    case 'no_images':
+      return 'cloud_no_images';
     case 'network':
       return 'cloud_unreachable';
     case 'stream_broken':

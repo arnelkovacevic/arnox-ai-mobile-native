@@ -22,6 +22,9 @@ interface Props {
   // Dugi pritisak na korisničku poruku: prima tačku dodira (izbornik se otvara uz poruku).
   onLongPress?: (message: Message, anchor: { x: number; y: number }) => void;
   onCopy?: (message: Message) => void;
+  // Čitanje odgovora naglas; "speaking" znači da se ova poruka upravo čita.
+  onSpeak?: (message: Message) => void;
+  speaking?: boolean;
   onRegenerate?: (message: Message) => void;
   onDelete?: (message: Message) => void;
   // Dugme za izbornik prima tačku dodira, pa se izbornik otvara uz dugme.
@@ -31,7 +34,7 @@ interface Props {
   onUncited?: (anchor: { x: number; y: number }) => void;
 }
 
-function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRegenerate, onDelete, onMore, onDetails, onUncited }: Props) {
+function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onSpeak, speaking = false, onRegenerate, onDelete, onMore, onDetails, onUncited }: Props) {
   const { colors } = useTheme();
   const { t } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -96,6 +99,11 @@ function ChatMessageBase({ message, isLastBot = false, onLongPress, onCopy, onRe
           {isLastBot ? (
             <Pressable style={styles.action} onPress={() => onRegenerate?.(message)} hitSlop={6} accessibilityLabel="refresh">
               <Ionicons name="refresh-outline" size={18} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
+          {message.content ? (
+            <Pressable style={styles.action} onPress={() => onSpeak?.(message)} hitSlop={6} accessibilityLabel={t(speaking ? 'actSpeakStop' : 'actSpeak')}>
+              <Ionicons name={speaking ? 'stop-circle-outline' : 'volume-medium-outline'} size={18} color={speaking ? colors.accent : colors.textSecondary} />
             </Pressable>
           ) : null}
           <Pressable style={styles.action} onPress={() => onDelete?.(message)} hitSlop={6} accessibilityLabel="delete">

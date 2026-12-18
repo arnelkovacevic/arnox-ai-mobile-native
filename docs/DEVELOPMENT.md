@@ -45,6 +45,7 @@ Server (`server/.env`, see `server/.env.example`):
 | `OPENROUTER_BASE_URL` | Optional, defaults to the OpenRouter API |
 | `BRAVE_API_KEY` | Optional, Brave web search |
 | `RATE_LIMIT_PER_MINUTE` | Requests per minute per client (default 60) |
+| `LOCAL_IMAGE_URL` | Optional, local image service (OpenAI images API), loopback only |
 | `CREDENTIALS_MASTER_KEY` | Encrypts stored connector tokens (Gmail) |
 
 App (`app/`): `EXPO_OWNER` and `EAS_PROJECT_ID` are read by `app/app.config.js` for EAS builds.
@@ -82,12 +83,14 @@ Repository guard: `npm run setup:hooks` once after cloning, then `npm run check:
 - Keys are never written to the repository, to logs or to API responses.
 - Each account has its own keys and model selection on the phone. The server owner gets no exception.
 - Tools are available for cloud models only through the server.
+- Cloud image generation never goes through the server; local image generation always does.
 
 ## Open items
 
 - The OpenAI, DeepSeek, Kimi and Mistral integrations are covered by tests with mocked responses, but have not been run against the real APIs.
 - Verify on a phone: the grouped model picker, connection switches, error messages, the direct path and offline sync.
-- Images are not sent to cloud models.
+- Image generation (cloud and local) and image input for cloud models are covered by tests with mocked responses only; nothing was run against real providers or a local image service. Ollama currently rejects image-generation models, so local generation needs a separate OpenAI-compatible service.
+- Cloud images live only on the phone (per account); the app must stay open while one is created.
 - Web search uses the server's Brave key for all users.
 - Web reading is a recommendation to the model. Making it mandatory would make answers slower.
 - EAS cloud builds need the `EXPO_OWNER` and `EAS_PROJECT_ID` variables defined for the preview profile. Local APK builds work.

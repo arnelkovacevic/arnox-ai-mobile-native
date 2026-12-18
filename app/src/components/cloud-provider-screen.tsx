@@ -15,6 +15,11 @@ import { useTheme } from '@/theme/theme';
 
 type Status = 'idle' | 'checking' | 'ok' | 'fail';
 
+// Podatak "prima slike" iz liste modela, samo za modele za koje ga provajder daje.
+function visionOf(models: OpenRouterModel[]): Record<string, boolean> {
+  return Object.fromEntries(models.flatMap((m) => (m.vision === undefined ? [] : [[m.id, m.vision]])));
+}
+
 export function CloudProviderScreen({ config }: { config: CloudProviderConfig }) {
   const { id: providerId, name, store, fetchModels } = config;
   const router = useRouter();
@@ -46,6 +51,8 @@ export function CloudProviderScreen({ config }: { config: CloudProviderConfig })
         if (res.ok) {
           setModels(res.models);
           setStatus('ok');
+          // Osvježi i podatak o slikama (i za veze dodane prije nego što je postojao).
+          await store.saveVision(visionOf(res.models));
         } else {
           setStatus('fail');
         }
@@ -73,6 +80,7 @@ export function CloudProviderScreen({ config }: { config: CloudProviderConfig })
     setModels(res.models);
     setStatus('ok');
     setNotice(null);
+    await store.saveVision(visionOf(res.models));
     // Sačuvaj imena modela da lista radi i bez servera.
     await store.saveNames(Object.fromEntries(res.models.map((m) => [m.id, m.name])));
   }

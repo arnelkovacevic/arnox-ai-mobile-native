@@ -13,7 +13,7 @@ import { type ListedConversation } from '@/db/conversations';
 import { groupConversations, type SectionKey } from '@/chat/grouping';
 import { Layout, Radius, Type, type Palette } from '@/constants/tokens';
 import { useI18n, type TKey } from '@/i18n';
-import { useCallWithToast, useToast } from '@/components/overlays';
+import { useCallWithToast } from '@/components/overlays';
 import { useAppDrawer, useAppDrawerOpen } from '@/components/app-drawer';
 import { useTheme } from '@/theme/theme';
 import { useProfile } from '@/profile/use-profile';
@@ -53,7 +53,6 @@ export function DrawerContent() {
     router.push(href);
   };
   const { top, bottom } = useSafeAreaInsets();
-  const toast = useToast();
   // Preimenuj, prikvači i obriši: isto za bočni meni i za ekran projekta.
   const { onRename, onTogglePin, onDelete } = useChatActions();
   const callSafe = useCallWithToast();
@@ -150,7 +149,7 @@ export function DrawerContent() {
     { key: 'navHub', icon: 'grid-outline', onPress: () => go('/hub') },
     { key: 'navProjects', icon: 'folder-outline', onPress: () => go('/projects') },
     { key: 'navLibrary', icon: 'library-outline', onPress: () => go('/library') },
-    { key: 'navImages', icon: 'image-outline', onPress: () => toast.show(t('comingSoonText')) },
+    { key: 'navImages', icon: 'image-outline', onPress: () => go('/images') },
   ];
 
   return (

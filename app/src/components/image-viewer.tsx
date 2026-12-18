@@ -22,8 +22,11 @@ import { IMAGE_COMPRESS } from '@/attachments/prepare-image';
 // Koraci ridimenzioniranja (širina u px), redom.
 const RESIZE_STEPS = [768, 512];
 
+// Prilog sa servera (ID) ili slika koja postoji samo na telefonu.
+export type ViewerTarget = number | { uri: string; name: string };
+
 interface Viewer {
-  open: (serverId: number) => void;
+  open: (target: ViewerTarget) => void;
 }
 
 const ViewerContext = createContext<Viewer | null>(null);
@@ -34,14 +37,23 @@ export function useImageViewer(): Viewer {
   return v;
 }
 
-export function ImageViewerProvider({ children, onResend }: { children: ReactNode; onResend: (base64: string) => Promise<void> }) {
-  const [serverId, setServerId] = useState<number | null>(null);
-  const open = useCallback((id: number) => setServerId(id), []);
+// noFavorite: slike koje nisu dio razgovora (ekran Slike) nemaju zapis za favorite.
+export function ImageViewerProvider({ children, onResend, noFavorite = false }: { children: ReactNode; onResend: (base64: string) => Promise<void>; noFavorite?: boolean }) {
+  const [target, setTarget] = useState<ViewerTarget | null>(null);
+  const open = useCallback((next: ViewerTarget) => setTarget(next), []);
   const value = useMemo(() => ({ open }), [open]);
   return (
     <ViewerContext.Provider value={value}>
       {children}
-      {serverId !== null ? <ImageOverlay key={serverId} serverId={serverId} onClose={() => setServerId(null)} onResend={onResend} /> : null}
+      {target !== null ? (
+        <ImageOverlay
+          key={typeof target === 'number' ? target : target.uri}
+          target={target}
+          onClose={() => setTarget(null)}
+          onResend={onResend}
+          noFavorite={noFavorite}
+        />
+      ) : null}
     </ViewerContext.Provider>
   );
 }
@@ -50,15 +62,18 @@ function pathOf(pts: { x: number; y: number }[]): string {
   return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 }
 
-function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClose: () => void; onResend: (base64: string) => Promise<void> }) {
+function ImageOverlay({ target, onClose, onResend, noFavorite }: { target: ViewerTarget; onClose: () => void; onResend: (base64: string) => Promise<void>; noFavorite: boolean }) {
   const { t } = useI18n();
   const toast = useToast();
   const { top, bottom } = useSafeAreaInsets();
   const screen = useWindowDimensions();
   const db = useSQLiteContext();
-  const [uri, setUri] = useState<string | null>(null);
+  // -1: slika samo na telefonu (nema priloga, pa nema ni favorita).
+  const serverId = typeof target === 'number' ? target : -1;
+  const localUri = typeof target === 'number' ? null : target.uri;
+  const [uri, setUri] = useState<string | null>(localUri);
   const [favorite, setFavorite] = useState(false);
-  const [fileName, setFileName] = useState('');
+  const [fileName, setFileName] = useState(typeof target === 'number' ? '' : target.name);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [edited, setEdited] = useState(false);
   const [resizeIndex, setResizeIndex] = useState(0);
@@ -73,6 +88,7 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
 
   // Naziv i stanje omiljenog priloga iz lokalne baze.
   useEffect(() => {
+    if (serverId < 0) return;
     let alive = true;
     getAttachmentInfo(db, serverId)
       .then((info) => {
@@ -99,6 +115,7 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
 
   // Učitavanje slike (lokalna kopija ili preuzimanje) pri otvaranju.
   useEffect(() => {
+    if (serverId < 0) return;
     void (async () => {
       const url = getServerUrl();
       const token = await loadToken().catch(() => null);
@@ -239,9 +256,11 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
           <Ionicons name="close" size={22} color="#FFFFFF" />
         </Pressable>
         <View style={styles.topRight}>
-          <Pressable onPress={() => setOptionsOpen(true)} style={styles.round} accessibilityLabel={t('imgMore')} accessibilityRole="button">
-            <Ionicons name="ellipsis-horizontal" size={22} color="#FFFFFF" />
-          </Pressable>
+          {noFavorite ? null : (
+            <Pressable onPress={() => setOptionsOpen(true)} style={styles.round} accessibilityLabel={t('imgMore')} accessibilityRole="button">
+              <Ionicons name="ellipsis-horizontal" size={22} color="#FFFFFF" />
+            </Pressable>
+          )}
           <Pressable onPress={() => void download()} style={styles.round} accessibilityLabel={t('imgDownload')} accessibilityRole="button">
             <Ionicons name="download-outline" size={22} color="#FFFFFF" />
           </Pressable>
@@ -291,12 +310,16 @@ function ImageOverlay({ serverId, onClose, onResend }: { serverId: number; onClo
           side="right"
           onClose={() => setOptionsOpen(false)}
           items={[
-            {
-              key: 'favorite',
-              label: favorite ? t('imgFavRemove') : t('imgFavAdd'),
-              icon: favorite ? 'bookmark' : 'bookmark-outline',
-              onPress: () => void toggleFavorite(),
-            },
+            ...(noFavorite
+              ? []
+              : [
+                  {
+                    key: 'favorite',
+                    label: favorite ? t('imgFavRemove') : t('imgFavAdd'),
+                    icon: favorite ? ('bookmark' as const) : ('bookmark-outline' as const),
+                    onPress: () => void toggleFavorite(),
+                  },
+                ]),
           ]}
         />
       ) : null}
